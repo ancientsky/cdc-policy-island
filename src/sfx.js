@@ -323,6 +323,39 @@ export function play(name, id) {
   }
 }
 
+export function audioNow() {
+  if (ctx && Number.isFinite(ctx.currentTime)) return ctx.currentTime;
+  if (typeof performance !== "undefined") return performance.now() / 1000;
+  return 0;
+}
+
+export function audioLive() {
+  return Boolean(ctx && started && ctx.state === "running");
+}
+
+export function scheduleAt({ type = "sine", freq = 200, freqTo = null, dur = 0.05, gain = 0.1, at = null } = {}) {
+  if (!ctx || !started || !enabled || !master) return null;
+  const span = Math.max(0.02, Number(dur) || 0.05);
+  const t0 = Number.isFinite(Number(at)) ? Math.max(ctx.currentTime, Number(at)) : ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, t0);
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, Number(gain) || 0.1), t0 + 0.004);
+  amp.gain.exponentialRampToValueAtTime(0.0001, t0 + span);
+  osc.frequency.setValueAtTime(Math.max(1, Number(freq) || 200), t0);
+  if (freqTo != null) osc.frequency.exponentialRampToValueAtTime(Math.max(1, Number(freqTo) || 1), t0 + span);
+  osc.connect(amp);
+  amp.connect(master);
+  osc.start(t0);
+  osc.stop(t0 + span + 0.03);
+  return {
+    stop() {
+      try { osc.stop(); } catch { /* already stopped */ }
+    },
+  };
+}
+
 export function isOn() {
   return enabled;
 }

@@ -1,7 +1,7 @@
 // Original implementation for this project. Not derived from third-party source code.
 
 import { t, uiText } from "./i18n.js";
-import { play } from "./sfx.js";
+import { audioLive, audioNow, play, scheduleAt } from "./sfx.js";
 import {
   LAYOUTS,
   WATER,
@@ -36,13 +36,38 @@ import {
   starsFor as rxStars,
   swipeCall,
 } from "./arcade/rx.js";
+import {
+  DOTS,
+  applyHit,
+  applyMiss,
+  beatTimes,
+  courseClear,
+  createDots,
+  freshCourse,
+  isHoldBeat,
+  judgeBeat,
+  judgeDelta,
+  latencyFromTaps,
+  measureDrift,
+  needFor,
+  roundPlan,
+  starsFor as dotsStars,
+  scoreFor as dotsScore,
+} from "./arcade/dots.js";
 
 const KEY = "cdc-island-arcade-v1";
-const CHALLENGES = [WATER, SNEEZE, RX];
+const CHALLENGES = [WATER, SNEEZE, RX, DOTS];
 const POLITE = /です|ます|ください|ました/;
 
+export function cleanLatency(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(-500, Math.min(500, Math.round(n)));
+}
+
 function empty() {
-  return { v: 1, best: {}, plays: {}, ext: {} };
+  return { v: 1, best: {}, plays: {}, ext: {}, latency: null };
 }
 
 function cleanBest(value) {
@@ -89,7 +114,13 @@ export function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || "null");
     if (!raw || raw.v !== 1 || typeof raw !== "object") return empty();
-    return { v: 1, best: cleanBest(raw.best), plays: cleanPlays(raw.plays), ext: cleanExt(raw.ext) };
+    return {
+      v: 1,
+      best: cleanBest(raw.best),
+      plays: cleanPlays(raw.plays),
+      ext: cleanExt(raw.ext),
+      latency: cleanLatency(raw.latency),
+    };
   } catch {
     return empty();
   }
@@ -101,6 +132,14 @@ function save(book) {
   } catch {
     /* private mode */
   }
+}
+
+export function setLatency(ms) {
+  const book = load();
+  const next = cleanLatency(ms);
+  book.latency = next == null ? 0 : next;
+  save(book);
+  return book.latency;
 }
 
 export function record(id, score, stars) {
@@ -166,6 +205,21 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     reduced,
     saucer,
     play,
+    now: audioNow,
+    audioLive,
+    schedule(at, kind) {
+      if (kind === "ding") return scheduleAt({ type: "sine", freq: 784, freqTo: 1175, dur: 0.07, gain: 0.1, at });
+      return scheduleAt({ type: "sine", freq: 196, freqTo: 98, dur: 0.045, gain: 0.14, at });
+    },
+    plays(id) {
+      return load().plays[id] || 0;
+    },
+    latency() {
+      return load().latency;
+    },
+    saveLatency(ms) {
+      return setLatency(ms);
+    },
     toast(key) {
       const node = root.querySelector(".arcade-toast");
       if (!node) return;
@@ -181,12 +235,14 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
   const water = createWater(board, hooks);
   const sneeze = createSneeze(board, hooks);
   const rx = createRx(board, hooks);
+  const dots = createDots(board, hooks);
   let active = water;
   let activeMeta = WATER;
 
   function choose(id) {
     if (id === "sneeze") return { meta: SNEEZE, game: sneeze };
     if (id === "rx") return { meta: RX, game: rx };
+    if (id === "dots") return { meta: DOTS, game: dots };
     return { meta: WATER, game: water };
   }
 
@@ -194,6 +250,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     water.stop();
     sneeze.stop();
     rx.stop();
+    dots.stop();
   }
 
   function show(name) {
@@ -500,6 +557,89 @@ export function selfTest() {
     const rings = host.querySelectorAll(".arcade-rx-germ ellipse");
     if (rings.length < 3) errors.push("rx germ has no rings");
     game.stop();
+  }
+  const easyTimes = beatTimes({ count: 24, easy: true });
+  const rampTimes = beatTimes({ count: 24, easy: false });
+  if (easyTimes.length !== 24 || rampTimes.length !== 24 || easyTimes[0] !== 0 || rampTimes[0] !== 0) errors.push("dots beats");
+  if (Math.abs(easyTimes[1] - 60 / 84) > 1e-9 || Math.abs(easyTimes[23] - easyTimes[22] - 60 / 84) > 1e-9) errors.push("dots easy tempo");
+  if (Math.abs(rampTimes[1] - 60 / 84) > 1e-9 || Math.abs(rampTimes[23] - rampTimes[22] - 60 / 112) > 1e-9) errors.push("dots ramp tempo");
+  if (judgeDelta(0, false) !== "perfect" || judgeDelta(80, false) !== "perfect" || judgeDelta(81, false) !== "good") errors.push("dots perfect");
+  if (judgeDelta(180, false) !== "good" || judgeDelta(181, false) !== "miss") errors.push("dots good");
+  if (judgeDelta(300, true) !== "perfect" || judgeDelta(301, true) !== "miss") errors.push("dots easy window");
+  if (judgeBeat(null, { hold: false }).kind !== "miss") errors.push("dots empty tap");
+  if (judgeBeat({ down: 0, up: 100 }, { hold: false }).kind !== "hit") errors.push("dots tap hit");
+  if (judgeBeat({ down: 0, up: 399 }, { hold: true }).kind !== "miss") errors.push("dots early release");
+  if (judgeBeat({ down: 10, up: 410 }, { hold: true }).kind !== "hit") errors.push("dots hold");
+  if (latencyFromTaps([40, -20, 10, 30]) !== 20) errors.push("dots latency median");
+  if (latencyFromTaps([400, 600, 800, 900]) !== 500 || latencyFromTaps([]) !== 0) errors.push("dots latency cap");
+  const first = roundPlan({ plays: 0, latency: null });
+  const later = roundPlan({ plays: 1, latency: 0 });
+  const slowed = roundPlan({ plays: 2, latency: 12, reduced: true });
+  if (!first.calib || !first.easy || first.window !== 300) errors.push("dots first plan");
+  if (later.calib || later.easy || later.window !== 180 || later.perfect !== 80) errors.push("dots later plan");
+  if (!slowed.easy || Math.abs(slowed.times[23] - slowed.times[22] - 60 / 84) > 1e-9) errors.push("dots reduced plan");
+  const drift = measureDrift(60);
+  if (drift.maxErrMs >= 20 || drift.scheduled !== drift.beats || drift.span + 1e-9 < 60) errors.push(`dots drift ${drift.maxErrMs}`);
+  let striped = freshCourse();
+  striped = applyMiss(striped);
+  striped = applyMiss(striped);
+  striped = applyMiss(striped);
+  if (striped.stripes !== 1 || striped.streak !== 0 || needFor(striped.stripes) !== 6) errors.push("dots stripe");
+  for (let i = 0; i < 5; i += 1) striped = applyHit(striped);
+  if (striped.hidden !== 0) errors.push("dots thin early");
+  striped = applyHit(striped);
+  if (striped.hidden !== 1) errors.push("dots thin late");
+  let grown = applyHit(applyHit(freshCourse()));
+  grown = applyMiss(grown);
+  if (grown.step !== 1 || grown.swell !== 1) errors.push("dots regrow");
+  let clear = freshCourse();
+  for (let i = 0; i < 24; i += 1) clear = applyHit(clear, { perfect: true, hold: isHoldBeat(i) });
+  if (clear.hidden !== 6 || clear.holds !== 6 || clear.hits !== 24 || !courseClear(clear, true)) errors.push("dots clear");
+  if (courseClear(clear, false)) errors.push("dots clear without the last beat");
+  if (dotsStars({ beats: 24, hits: 13, stripes: 0, holds: 6 }) !== 0) errors.push("dots star 0");
+  if (dotsStars({ beats: 24, hits: 14, stripes: 2, holds: 0 }) !== 1) errors.push("dots star 1");
+  if (dotsStars({ beats: 24, hits: 20, stripes: 0, holds: 0 }) !== 2) errors.push("dots star 2");
+  if (dotsStars({ beats: 24, hits: 20, stripes: 1, holds: 6 }) !== 1) errors.push("dots stripe still scored 2");
+  if (dotsStars({ beats: 24, hits: 22, stripes: 0, holds: 5 }) !== 2) errors.push("dots missed hold scored 3");
+  if (dotsStars({ beats: 24, hits: 22, stripes: 0, holds: 6 }) !== 3) errors.push("dots star 3");
+  if (dotsStars({ beats: 23, hits: 23, stripes: 0, holds: 6 }) !== 0) errors.push("dots short round");
+  if (dotsScore({ hits: 1, perfects: 1, holds: 0, stripes: 0, cleared: false }) !== 125) errors.push("dots score");
+  if (!isHoldBeat(3) || !isHoldBeat(23) || isHoldBeat(0) || isHoldBeat(4)) errors.push("dots hold beats");
+  if (cleanLatency(12.6) !== 13 || cleanLatency(900) !== 500 || cleanLatency(-900) !== -500 || cleanLatency("no") !== null) errors.push("dots stored latency");
+  const dotsKeys = ["arcadeDotsTitle", "arcadeDotsRule", "arcadeDotsClose", "arcadeDotsGo", "arcadeDotsSlogan", "arcadeDotsStripe", "arcadeDotsKnock", "arcadeDotsHold", "arcadeDotsSwallow", "arcadeDotsCalib", "arcadeDotsDone", "arcadeDotsMonth", "arcadeDotsTap"];
+  for (const key of dotsKeys) {
+    for (const code of ["zh", "en", "ja"]) {
+      if (!uiText(code, key)) errors.push(`dots missing ${code} ${key}`);
+    }
+    if (String(uiText("zh", key)).includes("你要吃藥")) errors.push(`dots copy ${key}`);
+  }
+  for (const key of ["arcadeDotsRule", "arcadeDotsClose", "arcadeDotsSlogan", "arcadeDotsStripe", "arcadeDotsCalib", "arcadeDotsKnock", "arcadeDotsHold", "arcadeDotsSwallow", "arcadeDotsDone"]) {
+    if (!POLITE.test(uiText("ja", key))) errors.push(`arcade ja ${key} is not polite`);
+  }
+  if (typeof document !== "undefined") {
+    const host = document.createElement("div");
+    const game = createDots(host, {
+      play() {},
+      toast() {},
+      reduced: true,
+      onFinish() {},
+      now: () => 0,
+      audioLive: () => false,
+      schedule() { return null; },
+      plays: () => 1,
+      latency: () => 0,
+      saveLatency() {},
+    });
+    game.start();
+    if (!host.querySelector(".arcade-dots.is-reduced")) errors.push("dots reduced stage");
+    if (host.querySelectorAll(".arcade-dots-month").length !== 6) errors.push("dots months");
+    if (!host.querySelector(".arcade-dots-door") || !host.querySelector(".arcade-dots-germ")) errors.push("dots stage");
+    if (host.querySelectorAll(".arcade-dots-layer").length !== 6) errors.push("dots layers");
+    if (host.querySelector(".arcade-dots-germ .arcade-dots-eye")) errors.push("dots germ has a face");
+    if (host.textContent.includes("你要吃藥")) errors.push("dots tells the child to take medicine");
+    const nodes = host.querySelectorAll("svg, svg *").length;
+    game.stop();
+    if (nodes > 150) errors.push(`dots svg ${nodes}`);
   }
   return errors;
 }
