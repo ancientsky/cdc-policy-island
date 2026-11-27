@@ -54,6 +54,17 @@ import {
   starsFor as dotsStars,
   scoreFor as dotsScore,
 } from "./arcade/dots.js";
+import {
+  ROSTER,
+  SHIFT_QUIZ,
+  accepts,
+  applyAnswer,
+  applyBreach,
+  freshShift,
+  quizOrder,
+  scoreGain,
+  starsFor as shiftStars,
+} from "./arcade/shift.js";
 
 const KEY = "cdc-island-arcade-v1";
 const CHALLENGES = [WATER, SNEEZE, RX, DOTS];
@@ -640,6 +651,43 @@ export function selfTest() {
     const nodes = host.querySelectorAll("svg, svg *").length;
     game.stop();
     if (nodes > 150) errors.push(`dots svg ${nodes}`);
+  }
+  if (ROSTER.length !== 9) errors.push(`shift roster ${ROSTER.length}`);
+  for (const row of ROSTER) {
+    if (!row.accept.length) errors.push(`shift accept ${row.key}`);
+  }
+  const shiftFlu = ROSTER.find((row) => row.key === "flu");
+  const shiftStripe = ROSTER.find((row) => row.key === "stripe");
+  const shiftDusk = ROSTER.find((row) => row.key === "dusk");
+  if (!accepts(shiftFlu, "shield") || !accepts(shiftFlu, "wash") || accepts(shiftFlu, "clean")) errors.push("shift flu tools");
+  if (!accepts(shiftStripe, "finish") || !accepts(shiftStripe, "rx")) errors.push("shift stripe tools");
+  if (!accepts(shiftDusk, "shield") || shiftDusk.hintKey !== "germDoDusk") errors.push("shift dusk hint");
+  const shiftFirst = applyAnswer(freshShift(), shiftFlu, "shield");
+  if (shiftFirst.gain !== 150 || shiftFirst.hits !== 1 || shiftFirst.combo !== 1) errors.push("shift best score");
+  const shiftWash = applyAnswer(freshShift(), shiftFlu, "wash");
+  if (shiftWash.gain !== 100 || shiftWash.best) errors.push("shift wash score");
+  const shiftSecond = applyAnswer(shiftFirst, shiftFlu, "shield");
+  if (shiftSecond.gain !== 165 || shiftSecond.score !== 315) errors.push("shift combo");
+  const shiftMiss = applyAnswer(shiftSecond, shiftFlu, "clean");
+  if (shiftMiss.ok || shiftMiss.combo !== 0 || shiftMiss.wrong !== 1 || shiftMiss.score !== 315) errors.push("shift miss");
+  const shiftOpen = applyBreach(freshShift());
+  if (shiftOpen.shields !== 4) errors.push("shift shield");
+  if (shiftStars({ hits: 7, wrong: 0, shields: 5 }) !== 0) errors.push("shift star 0");
+  if (shiftStars({ hits: 8, wrong: 9, shields: 0 }) !== 1) errors.push("shift star 1");
+  if (shiftStars({ hits: 14, wrong: 3, shields: 0 }) !== 2) errors.push("shift star 2");
+  if (shiftStars({ hits: 14, wrong: 4, shields: 5 }) !== 1) errors.push("shift star wrong");
+  if (shiftStars({ hits: 18, wrong: 1, shields: 4, shieldsMax: 5 }) !== 2) errors.push("shift star shield");
+  if (shiftStars({ hits: 18, wrong: 2, shields: 5, shieldsMax: 5 }) !== 2) errors.push("shift star misses");
+  if (shiftStars({ hits: 18, wrong: 1, shields: 5, shieldsMax: 5 }) !== 3) errors.push("shift star 3");
+  if (scoreGain(true, 1) !== 150 || scoreGain(false, 2) !== 110) errors.push("shift gain");
+  const shiftAsked = quizOrder(["dengue", "flu", "tb"], () => 0.2);
+  if (shiftAsked.length !== SHIFT_QUIZ || shiftAsked.some((key) => !["dengue", "flu", "tb"].includes(key))) errors.push("shift quiz");
+  for (const key of ["arcadeShiftRule", "arcadeShiftClose", "arcadeShiftHint", "arcadeShiftNeed", "arcadeShiftQuiz"]) {
+    for (const code of ["zh", "en", "ja"]) {
+      if (!uiText(code, key)) errors.push(`shift missing ${code} ${key}`);
+    }
+    const line = uiText("ja", key);
+    if (!POLITE.test(line) || line.includes("ません")) errors.push(`arcade ja ${key} is not polite`);
   }
   return errors;
 }

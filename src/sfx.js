@@ -215,6 +215,13 @@ export function play(name, id) {
     tone({ type: "sine", freq: 600, freqTo: 180, dur: 0.15, gain: 0.15 });
     return;
   }
+  if (name === "shift") {
+    count(name);
+    const step = Math.max(0, Math.min(8, Math.floor(Number(id) || 1) - 1));
+    const freq = 523 * (2 ** (step / 12));
+    tone({ type: "sine", freq, dur: 0.08, gain: 0.1 });
+    return;
+  }
   if (name === "repel") {
     count(name);
     tone({ type: "sine", freq: 1047, dur: 0.07, gain: 0.1 });

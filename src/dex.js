@@ -150,6 +150,7 @@ export function threatMark(info) {
   const key = info?.key;
   if (key === "dengue" || key === "border") return { id: "aedes", spot: `aedes:${key}` };
   if (key === "flu" || key === "entero" || key === "tb" || key === "measles" || key === "dusk") return { id: key };
+  if (key === "lantern" || key === "stripe") return { id: key };
   return null;
 }
 

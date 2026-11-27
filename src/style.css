@@ -2355,3 +2355,81 @@ html[data-theme="night"] .pin.hot b { background: var(--c-ink, var(--c, var(--te
   .arcade-dots-door.is-open { transform: none; }
   .arcade-dots-door.is-open .arcade-dots-lamp { opacity: 1; }
 }
+#shift-go {
+  position: fixed;
+  z-index: 6;
+  left: 24px;
+  bottom: 84px;
+  min-width: 44px;
+  min-height: 44px;
+}
+#shift-go[hidden] { display: none; }
+body.is-shift .dial { display: none; }
+.shift-belt {
+  position: fixed;
+  z-index: 8;
+  left: 0;
+  right: 0;
+  bottom: env(safe-area-inset-bottom, 0px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 10px;
+  pointer-events: none;
+}
+.shift-belt[hidden] { display: none; }
+.shift-read, .shift-rule {
+  margin: 0;
+  font: 700 var(--fs-sm)/1.3 var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.shift-pips { display: flex; gap: 6px; pointer-events: none; }
+.shift-pips i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--teal);
+  display: block;
+}
+.shift-pips i.off { background: var(--line); }
+.shift-tools {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+.shift-tools .btn {
+  width: 56px;
+  height: 56px;
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 50%;
+  padding: 4px;
+  font: 700 var(--fs-xs)/1.15 var(--sans);
+  white-space: normal;
+}
+.shift-tools .btn[aria-pressed="true"] { background: var(--teal); color: var(--paper); }
+.shift-result {
+  position: fixed;
+  z-index: 9;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.shift-result[hidden] { display: none; }
+.shift-result p { margin: 0 0 8px; font: 700 var(--fs-md)/1.45 var(--sans); }
+.shift-result .btn { min-height: 44px; }
+@media (max-width: 980px) {
+  #shift-go { left: 12px; bottom: calc(var(--sheet-peek) + 76px); }
+}

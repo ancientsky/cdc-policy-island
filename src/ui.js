@@ -2,7 +2,8 @@ import { DATA_AS_OF, backstageIds, dayNote, dayNotes, hourCovers, importRoutes, 
 import { applyLocale, getLang, introSteps, t, themeFromMinutes } from "./i18n.js";
 import { MISSIONS } from "./missions.js";
 import { load as loadPassport, markEgg, markFlow as stampFlow, markItem as stampItem, markMission, reset as resetPassport, save as savePassport, stampIsland } from "./passport.js";
-import { bestOf, clearArcade, createArcade, starSum } from "./arcade.js";
+import { bestOf, clearArcade, createArcade, record, starSum } from "./arcade.js";
+import { BELT, SHIFT_QUIZ, SHIFT_SHIELDS, starsFor as shiftStars } from "./arcade/shift.js";
 import { cardDate, clearPostcard, drawPostcard, holdToSave, loadPostcard, savePostcard } from "./postcard.js";
 import { clearSeason, isoDate, loadSeason, parseDay, pipiHome, saveSeason, seasonBoard, seasonById, seasonDone, seasonNoteKey, yearKey } from "./season.js";
 import { allOpen, CELLS, GROUPS, clearDex, emptyDex, hasFresh, isGold, loadDex, markLooked, noteBeat, noteEgg, noteStrike, readyGroups, saveDex } from "./dex.js";
@@ -139,6 +140,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     const chip = counter.querySelector("span");
     if (chip) chip.textContent = t("repelCount", { n: game.total });
     counter.hidden = game.total < 1;
+    paintShiftGo();
   }
   function actionLine(islandId) {
     return byId.get(islandId)?.actions?.[0]?.label || "";
@@ -1463,7 +1465,181 @@ export function mount({ scene, islands, flows, setPaused }) {
     button.innerHTML = on ? SOUND_ON : SOUND_OFF;
   }
 
+  const shiftGo = document.createElement("button");
+  shiftGo.id = "shift-go";
+  shiftGo.type = "button";
+  shiftGo.className = "btn";
+  shiftGo.hidden = true;
+  const shiftBelt = document.createElement("section");
+  shiftBelt.id = "shift-belt";
+  shiftBelt.className = "shift-belt";
+  shiftBelt.hidden = true;
+  shiftBelt.setAttribute("aria-label", "");
+  shiftBelt.innerHTML = `<p class="shift-read" id="shift-read"></p><div class="shift-pips" id="shift-pips"></div><div class="shift-tools" id="shift-tools"></div><p class="shift-rule" id="shift-rule"></p><p class="sr-only" id="shift-live" aria-live="polite"></p>`;
+  const shiftResult = document.createElement("section");
+  shiftResult.id = "shift-result";
+  shiftResult.className = "shift-result";
+  shiftResult.hidden = true;
+  shiftResult.setAttribute("role", "dialog");
+  shiftResult.setAttribute("aria-modal", "true");
+  shiftResult.innerHTML = `<p class="shift-stars"></p><p class="shift-close"></p><button type="button" class="btn btn--solid" data-shift="close"></button>`;
+  document.body.append(shiftGo, shiftBelt, shiftResult);
+  const shiftTools = shiftBelt.querySelector("#shift-tools");
+  const shiftPips = shiftBelt.querySelector("#shift-pips");
+  const shiftRead = shiftBelt.querySelector("#shift-read");
+  const shiftRule = shiftBelt.querySelector("#shift-rule");
+  const shiftLive = shiftBelt.querySelector("#shift-live");
+  let shiftEnds = 0;
+  let shiftQuiz = false;
+  let shiftClock = 0;
+  let shiftTool = "";
+
+  function paintShiftGo() {
+    const busy = document.body.classList.contains("is-shift");
+    shiftGo.hidden = busy || game.total < 3;
+    shiftGo.textContent = t("arcadeShiftGo");
+    shiftGo.setAttribute("aria-label", t("arcadeShiftGo"));
+  }
+
+  function paintShiftTools() {
+    shiftBelt.setAttribute("aria-label", t("arcadeShiftRule"));
+    shiftRule.textContent = shiftQuiz ? t("arcadeShiftQuiz") : t("arcadeShiftRule");
+    shiftTools.innerHTML = BELT.map((item) => (
+      `<button type="button" class="btn" data-tool="${item.id}" aria-pressed="${item.id === shiftTool ? "true" : "false"}">${esc(t(item.labelKey))}</button>`
+    )).join("");
+    shiftResult.querySelector("[data-shift=close]").textContent = t("gotIt");
+  }
+
+  function paintShiftPips(shields) {
+    const n = Math.max(0, Math.min(SHIFT_SHIELDS, Number(shields) || 0));
+    shiftPips.innerHTML = Array.from({ length: SHIFT_SHIELDS }, (_item, index) => (
+      `<i class="${index < n ? "" : "off"}"></i>`
+    )).join("");
+    shiftPips.setAttribute("aria-label", t("arcadeShiftShields", { n }));
+  }
+
+  function paintShiftClock() {
+    if (shiftQuiz) return;
+    const left = Math.max(0, Math.ceil((shiftEnds - performance.now()) / 1000));
+    shiftRead.textContent = t("arcadeSeconds", { n: left });
+  }
+
+  function selectShiftTool(tool) {
+    shiftTool = tool;
+    scene.setShiftTool(tool);
+    for (const button of shiftTools.querySelectorAll("[data-tool]")) {
+      button.setAttribute("aria-pressed", button.dataset.tool === tool ? "true" : "false");
+    }
+  }
+
+  function closeShiftResult() {
+    shiftResult.hidden = true;
+    document.body.classList.remove("is-shift");
+    paintShiftGo();
+    measureSafe();
+  }
+
+  function showShiftResult(result) {
+    const stars = shiftStars(result);
+    record("shift", result.score, stars);
+    paintPassport(false);
+    const mark = "★".repeat(stars) + "☆".repeat(Math.max(0, 3 - stars));
+    shiftResult.querySelector(".shift-stars").textContent = mark;
+    shiftResult.querySelector(".shift-close").textContent = t("arcadeShiftClose");
+    shiftResult.hidden = false;
+    shiftResult.querySelector("[data-shift=close]").focus();
+  }
+
+  shiftGo.addEventListener("click", () => {
+    shiftResult.hidden = true;
+    clearSelection();
+    scene.startShift();
+  });
+  shiftTools.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-tool]");
+    if (!button) return;
+    selectShiftTool(button.dataset.tool);
+  });
+  shiftResult.addEventListener("click", (event) => {
+    if (event.target.closest("[data-shift=close]")) closeShiftResult();
+  });
+  scene.onShift((event) => {
+    if (!event) return;
+    if (event.type === "start") {
+      shiftTool = "";
+      shiftQuiz = Boolean(event.quiz);
+      shiftEnds = performance.now() + (event.seconds || 0) * 1000;
+      document.body.classList.add("is-shift");
+      shiftBelt.hidden = false;
+      shiftBelt.dataset.quiz = shiftQuiz ? "1" : "0";
+      shiftResult.hidden = true;
+      paintShiftGo();
+      paintShiftTools();
+      paintShiftPips(event.shields);
+      if (shiftQuiz) shiftRead.textContent = t("arcadeShiftAsk", { n: 1, total: SHIFT_QUIZ });
+      else paintShiftClock();
+      if (shiftClock) clearInterval(shiftClock);
+      shiftClock = shiftQuiz ? 0 : window.setInterval(paintShiftClock, 200);
+      measureSafe();
+      return;
+    }
+    if (event.type === "ask") {
+      shiftRead.textContent = t("arcadeShiftAsk", { n: event.n, total: event.total });
+      if (event.nameKey) shiftLive.textContent = t(event.nameKey);
+      return;
+    }
+    if (event.type === "shield" || event.type === "score") {
+      paintShiftPips(event.shields);
+      return;
+    }
+    if (event.type === "need" && shiftLive) {
+      shiftLive.textContent = t("arcadeShiftNeed");
+      return;
+    }
+    if (event.type === "focus" && event.nameKey) {
+      shiftLive.textContent = t(event.nameKey);
+      return;
+    }
+    if (event.type === "end") {
+      if (shiftClock) clearInterval(shiftClock);
+      shiftClock = 0;
+      shiftBelt.hidden = true;
+      document.body.classList.remove("is-shift");
+      paintShiftGo();
+      showShiftResult(event.result);
+      measureSafe();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (shiftBelt.hidden) return;
+    const tag = event.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (event.key >= "1" && event.key <= "6") {
+      const item = BELT[Number(event.key) - 1];
+      if (!item) return;
+      event.preventDefault();
+      selectShiftTool(item.id);
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const focused = scene.cycleShift(event.shiftKey ? -1 : 1);
+      if (focused?.nameKey) shiftLive.textContent = t(focused.nameKey);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      scene.useShift();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      scene.endShift("leave");
+    }
+  });
+
   function paintChrome() {
+    if (shiftBelt) paintShiftTools();
     document.documentElement.lang = getLang() === "zh" ? "zh-Hant" : getLang();
     document.title = t("title");
     const description = document.querySelector('meta[name="description"]');
@@ -2192,7 +2368,7 @@ export function mount({ scene, islands, flows, setPaused }) {
 
   const cardAt = new Map();
   scene.onStrike((info) => {
-    if (!info) return;
+    if (!info || info.shift) return;
     takeDex(noteStrike(dexCard, info), info);
     const cardId = info.key || info.islandId;
     const prev = cardAt.get(cardId);
@@ -2202,6 +2378,10 @@ export function mount({ scene, islands, flows, setPaused }) {
   });
   scene.onRepel((info) => {
     if (!info) return;
+    if (info.shift) {
+      takeDex(noteBeat(dexCard, info), info);
+      return;
+    }
     takeDex(noteBeat(dexCard, info), info);
     game.repelled[info.islandId] = (Number(game.repelled[info.islandId]) || 0) + 1;
     game.total += 1;
@@ -2644,6 +2824,8 @@ export function mount({ scene, islands, flows, setPaused }) {
         ledger,
         sheet,
         document.querySelector(".dial"),
+        document.querySelector("#shift-belt"),
+        document.querySelector("#shift-go"),
       ];
       for (const el of nodes) {
         const desktopDrawer = el === ledger && ledger.classList.contains("open") && !window.matchMedia("(max-width: 980px)").matches;

@@ -17,6 +17,21 @@ import { textureCanvas } from "./canvas2d.js";
 import { play as playSfx } from "./sfx.js";
 import { seasonSelfTest } from "./season.js";
 import { dexSelfTest } from "./dex.js";
+import {
+  BELT,
+  HINT_MS,
+  ROSTER,
+  SHIFT_AWAY,
+  SHIFT_QUIZ,
+  SHIFT_RATE,
+  SHIFT_SECONDS,
+  applyAnswer,
+  applyBreach,
+  freshShift,
+  labelKey,
+  quizOrder,
+  rowByKey,
+} from "./arcade/shift.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -1298,6 +1313,10 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
   let spotlight = null;
   let elapsed = 0;
   const threats = [];
+  const shiftMarks = [];
+  let shiftState = null;
+  let shiftStop = "";
+  let shiftCb = () => {};
   const threatHits = [];
   const importLanes = [];
   let birdU = 0.42;
@@ -1450,7 +1469,15 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
 
   function playDefense(crew) {
     const threat = crew.threat;
-    const tool = threat.tool;
+    const tool = crew.actTool || threat.tool;
+    if (crew.actTool && crew.actTool !== threat.tool) {
+      crew.fx.visible = false;
+      if (crew.t >= 0.45) {
+        if (!crew.applied) noteDefense(crew);
+        crew.actDone = true;
+      }
+      return;
+    }
     crew.fx.visible = true;
     if (tool === "shield") {
       if (crew.t > 0.25 && threat.dir > 0) {
@@ -1571,6 +1598,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
         crew.labelAnchor.visible = false;
         crew.fx.visible = false;
         crew.mesh.position.copy(crew.home);
+        crew.actTool = "";
       }
     }
   }
@@ -2006,6 +2034,9 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       addThreat(built.group, built.head, built.nose, raid.home, raid.halt, spec.rate, 1.1, spec.tool, spec.id);
       const threat = threats[threats.length - 1];
       threat.key = spec.key || spec.id;
+      const shiftRow = rowByKey(threat.key);
+      threat.accept = shiftRow ? shiftRow.accept.slice() : (spec.tool ? [spec.tool] : []);
+      threat.bestTool = shiftRow?.best || spec.tool || "";
       threat.hours = spec.hours || null;
       threat.plateKey = spec.plate;
       threat.spin = built.spin || null;
@@ -2022,6 +2053,8 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       plateEl.className = "threat-name";
       plateEl.dataset.plate = spec.plate;
       plateEl.dataset.key = spec.key || spec.id;
+      plateEl.setAttribute("role", "img");
+      plateEl.setAttribute("aria-label", t(spec.plate));
       plateEl.textContent = t(spec.plate);
       const plate = new CSS2DObject(plateEl);
       plate.position.set(0, 0.85, 0);
@@ -2795,7 +2828,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     threat.sinking = false;
     threat.fading = false;
     threat.gone = true;
-    threat.away = 20;
+    threat.away = shiftState && !shiftState.quiz ? SHIFT_AWAY : 20;
     threat.hot = false;
     if (hotIndex === threats.indexOf(threat)) hotIndex = -1;
     threat.mesh.visible = false;
@@ -2831,8 +2864,9 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     threat.sinkT = 0;
   }
 
-  function burstAt(threat) {
-    sparkMat.color.set(sparkColor[threat.tool] || P.pureWhite);
+  function burstAt(threat, extra) {
+    const chosen = extra ? P.sail : (sparkColor[threat.shiftTool] || sparkColor[threat.tool] || P.pureWhite);
+    sparkMat.color.set(chosen);
     sparkMat.opacity = 1;
     sparkLife = 0.6;
     sparks.visible = true;
@@ -2913,6 +2947,11 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       sparks.visible = sparkLife > 0;
     }
     for (const threat of threats) {
+      if (threat.quizHide) {
+        threat.mesh.visible = false;
+        if (threat.craft) threat.craft.visible = false;
+        continue;
+      }
       if (threat.hours && !hoursOpen(threat.hours) && !threat.gone && !threat.sinking && !threat.fading) {
         threat.mesh.visible = false;
         if (threat.craft) threat.craft.visible = false;
@@ -2947,13 +2986,26 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       if (!threat.gone && !threat.sinking && !reduced && actorsLive()) {
         if (threat.freeze > 0) threat.freeze = Math.max(0, threat.freeze - step);
         else {
-          const speed = threat.rate * threat.slow;
+          const speed = threat.rate * threat.slow * (shiftState && !shiftState.quiz && !threat.local ? SHIFT_RATE : 1);
           if (threat.hold && threat.dir >= 0 && threat.u >= threat.holdAt) {
             threat.u = threat.holdAt;
             threat.dir = 0;
           } else if (threat.dir !== 0) {
             threat.u += step * speed * threat.dir;
             if (threat.u >= threat.limit) {
+              if (shiftState && !shiftState.quiz && !threat.local && threat.dir > 0 && !threat.shiftHitLine) {
+                threat.shiftHitLine = true;
+                shiftState = applyBreach(shiftState);
+                shiftCb({
+                  type: "shield",
+                  shields: shiftState.shields,
+                  hits: shiftState.hits,
+                  wrong: shiftState.wrong,
+                  score: shiftState.score,
+                  combo: shiftState.combo,
+                });
+                if (shiftState.shields <= 0) shiftStop = "shield";
+              }
               threat.u = threat.limit;
               threat.dir = -1;
             } else if (threat.u <= threat.floor) {
@@ -2969,9 +3021,13 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
         setThreatOpacity(threat, k);
         if (k >= 1) threat.rising = false;
       }
-      if (threat.plateMode === "do" && elapsed >= threat.doUntil) {
+      if (threat.shiftHitLine && threat.u < threat.limit - 0.08) threat.shiftHitLine = false;
+      if ((threat.plateMode === "do" || threat.plateMode === "hint") && elapsed >= threat.doUntil) {
         threat.plateMode = "name";
-        if (threat.plateEl) threat.plateEl.textContent = t(threat.plateKey);
+        if (threat.plateEl) {
+          threat.plateEl.textContent = t(threat.plateKey);
+          threat.plateEl.setAttribute("aria-label", t(threat.plateKey));
+        }
       }
       if (
         boastReady
@@ -3011,6 +3067,36 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     if (!reduced) {
       for (const crew of crews) stepCrew(crew, step);
     }
+    for (const mark of shiftMarks) {
+      if (!reduced && mark.wobble > 0) {
+        mark.group.rotation.z = Math.sin(mark.wobble * 80) * 0.25;
+        mark.wobble = Math.max(0, mark.wobble - step);
+        if (mark.wobble === 0) mark.group.rotation.z = 0;
+      } else if (mark.wobble > 0) {
+        mark.wobble = 0;
+        mark.group.rotation.z = 0;
+      }
+      if (mark.until && elapsed >= mark.until) {
+        mark.until = 0;
+        if (shiftState && mark.group.visible) {
+          mark.label.visible = true;
+          mark.plateEl.textContent = t(mark.nameKey);
+          mark.plateEl.setAttribute("aria-label", t(mark.nameKey));
+        } else {
+          mark.label.visible = false;
+          mark.plateEl.textContent = "";
+        }
+      }
+      if (mark.backAt && elapsed >= mark.backAt && !shiftState?.quiz) {
+        mark.backAt = 0;
+        mark.group.visible = true;
+      }
+    }
+    if (shiftStop) {
+      const why = shiftStop;
+      shiftStop = "";
+      endShift(why);
+    }
     if (!reduced && actorsLive()) {
       birdU += step * 0.04 * birdDir;
       if (birdU >= 0.7) {
@@ -3031,7 +3117,339 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {};
   }
 
+  function shiftScoreEvent() {
+    if (!shiftState) return;
+    shiftCb({
+      type: "score",
+      shields: shiftState.shields,
+      hits: shiftState.hits,
+      wrong: shiftState.wrong,
+      score: shiftState.score,
+      combo: shiftState.combo,
+    });
+  }
+
+  function hintFor(row) {
+    if (!row) return "";
+    if (row.hintKey) return t(row.hintKey);
+    const tool = labelKey(row.best);
+    return t("arcadeShiftHint", { name: t(row.nameKey), tool: tool ? t(tool) : "" });
+  }
+
+  function showThreatHint(threat, text) {
+    threat.wobble = reduced ? 0 : 0.3;
+    if (reduced) threat.flash = 0.3;
+    threat.plateMode = "hint";
+    threat.doUntil = elapsed + HINT_MS / 1000;
+    holdRender = Math.max(holdRender, 0.45);
+    if (!threat.plateEl) return;
+    threat.plateEl.textContent = text;
+    threat.plateEl.setAttribute("aria-label", text);
+  }
+
+  function markById(id) {
+    return shiftMarks.find((mark) => mark.id === id) || null;
+  }
+
+  function showMarkHint(mark, text) {
+    if (!mark) return;
+    mark.wobble = reduced ? 0 : 0.3;
+    mark.until = elapsed + HINT_MS / 1000;
+    holdRender = Math.max(holdRender, 0.45);
+    mark.label.visible = true;
+    mark.plateEl.textContent = text;
+    mark.plateEl.setAttribute("aria-label", text);
+  }
+
+  function shiftList() {
+    if (!shiftState) return [];
+    if (shiftState.quiz) {
+      const key = shiftState.order[shiftState.cursor];
+      return key ? [key] : [];
+    }
+    const keys = [];
+    for (const threat of threats) {
+      if (threat.quizHide || threat.gone || threat.sinking || !threat.mesh.visible) continue;
+      if (threat.hours && !hoursOpen(threat.hours)) continue;
+      keys.push(threat.key);
+    }
+    for (const mark of shiftMarks) {
+      if (mark.group.visible) keys.push(mark.id);
+    }
+    return keys;
+  }
+
+  function presentQuiz() {
+    if (!shiftState?.quiz) return;
+    const key = shiftState.order[shiftState.cursor];
+    for (const threat of threats) {
+      const show = threat.key === key;
+      threat.quizHide = !show;
+      threat.mesh.visible = show;
+      if (threat.craft) threat.craft.visible = show;
+      if (threat.plateEl) {
+        threat.plateEl.classList.toggle("offscreen", !show);
+        threat.plateEl.style.display = show ? "" : "none";
+      }
+      if (!show) continue;
+      threat.gone = false;
+      threat.sinking = false;
+      threat.fading = false;
+      threat.away = 0;
+      threat.dir = 0;
+      threat.hold = true;
+      threat.u = 0.5;
+      threat.plateMode = "name";
+      threat.doUntil = 0;
+      setThreatOpacity(threat, 1);
+      if (threat.plateEl) {
+        threat.plateEl.textContent = t(threat.plateKey);
+        threat.plateEl.setAttribute("aria-label", t(threat.plateKey));
+      }
+      poseThreat(threat);
+    }
+    for (const mark of shiftMarks) {
+      const show = mark.id === key;
+      mark.group.visible = show;
+      mark.label.visible = show;
+      mark.until = 0;
+      mark.plateEl.classList.toggle("offscreen", !show);
+      mark.plateEl.style.display = show ? "" : "none";
+      if (!show) {
+        mark.plateEl.textContent = "";
+        continue;
+      }
+      mark.plateEl.textContent = t(mark.nameKey);
+      mark.plateEl.setAttribute("aria-label", t(mark.nameKey));
+    }
+    shiftState.focus = 0;
+    holdRender = Math.max(holdRender, 0.45);
+    const row = rowByKey(key);
+    shiftCb({ type: "ask", key, nameKey: row?.nameKey || "", n: shiftState.cursor + 1, total: SHIFT_QUIZ });
+  }
+
+  function advanceQuiz() {
+    if (!shiftState?.quiz) return;
+    shiftState.cursor += 1;
+    if (shiftState.cursor >= shiftState.order.length) {
+      endShift("quiz");
+      return;
+    }
+    presentQuiz();
+  }
+
+  function restoreSnap() {
+    const snap = shiftState?.snap;
+    if (!snap) return;
+    threats.forEach((threat, index) => {
+      const prev = snap[index];
+      if (!prev) return;
+      threat.quizHide = false;
+      threat.gone = prev.gone;
+      threat.away = prev.away;
+      threat.u = prev.u;
+      threat.dir = prev.dir;
+      threat.hold = prev.hold;
+      threat.sinking = prev.sinking;
+      threat.fading = prev.fading;
+      threat.mesh.visible = prev.visible;
+      setThreatOpacity(threat, prev.visible ? 1 : 0);
+    });
+  }
+
+  function endShift(reason) {
+    if (!shiftState) return null;
+    const result = {
+      reason,
+      hits: shiftState.hits,
+      wrong: shiftState.wrong,
+      combo: shiftState.combo,
+      score: shiftState.score,
+      shields: shiftState.shields,
+      shieldsMax: shiftState.shieldsMax,
+      quiz: Boolean(shiftState.quiz),
+      asked: shiftState.quiz ? Math.min(SHIFT_QUIZ, shiftState.cursor) : 0,
+    };
+    if (shiftState.quiz) restoreSnap();
+    for (const threat of threats) {
+      threat.quizHide = false;
+      threat.shiftHitLine = false;
+      threat.shiftTool = "";
+      if (threat.plateMode === "hint") {
+        threat.plateMode = "name";
+        if (threat.plateEl) {
+          threat.plateEl.textContent = t(threat.plateKey);
+          threat.plateEl.setAttribute("aria-label", t(threat.plateKey));
+        }
+      }
+      if (threat.plateEl) {
+        threat.plateEl.classList.toggle("offscreen", !threat.mesh.visible);
+        threat.plateEl.style.display = threat.mesh.visible ? "" : "none";
+      }
+    }
+    for (const mark of shiftMarks) {
+      mark.group.visible = true;
+      mark.until = 0;
+      mark.backAt = 0;
+      mark.wobble = 0;
+      mark.group.rotation.z = 0;
+      mark.label.visible = false;
+      mark.plateEl.textContent = "";
+      mark.plateEl.classList.add("offscreen");
+      mark.plateEl.style.display = "none";
+    }
+    shiftState = null;
+    holdRender = Math.max(holdRender, 0.45);
+    shiftCb({ type: "end", result });
+    return result;
+  }
+
+  function startShift() {
+    if (shiftState) return false;
+    const quiz = Boolean(reduced);
+    const openKeys = ROSTER.map((row) => row.key).filter((key) => {
+      if (key !== "dusk") return true;
+      const threat = threats.find((item) => item.key === "dusk");
+      return Boolean(threat && (!threat.hours || hoursOpen(threat.hours)));
+    });
+    const base = freshShift();
+    shiftState = {
+      ...base,
+      quiz,
+      tool: "",
+      order: quiz ? quizOrder(openKeys) : [],
+      cursor: 0,
+      focus: 0,
+      endsAt: performance.now() + SHIFT_SECONDS * 1000,
+      snap: quiz ? threats.map((threat) => ({
+        gone: threat.gone,
+        away: threat.away,
+        u: threat.u,
+        dir: threat.dir,
+        hold: threat.hold,
+        sinking: threat.sinking,
+        fading: threat.fading,
+        visible: threat.mesh.visible,
+      })) : null,
+    };
+    frameWide();
+    if (quiz) presentQuiz();
+    else {
+      for (const mark of shiftMarks) {
+        mark.label.visible = true;
+        mark.plateEl.textContent = t(mark.nameKey);
+        mark.plateEl.setAttribute("aria-label", t(mark.nameKey));
+      }
+    }
+    shiftCb({ type: "start", quiz, shields: base.shields, seconds: quiz ? 0 : SHIFT_SECONDS });
+    return true;
+  }
+
+  function setShiftTool(tool) {
+    if (!shiftState || !BELT.some((item) => item.id === tool)) return;
+    shiftState.tool = tool;
+    shiftCb({ type: "tool", tool });
+  }
+
+  function cycleShift(dir) {
+    const keys = shiftList();
+    if (!shiftState || !keys.length) return null;
+    const step = dir < 0 ? keys.length - 1 : 1;
+    shiftState.focus = (shiftState.focus + step) % keys.length;
+    const key = keys[shiftState.focus];
+    const row = rowByKey(key);
+    for (const threat of threats) {
+      const on = threat.key === key;
+      if (threat.plateEl) threat.plateEl.setAttribute("aria-current", on ? "true" : "false");
+    }
+    for (const mark of shiftMarks) {
+      mark.plateEl.setAttribute("aria-current", mark.id === key ? "true" : "false");
+    }
+    shiftCb({ type: "focus", key, nameKey: row?.nameKey || "" });
+    return { key, nameKey: row?.nameKey || "" };
+  }
+
+  function rewardShift(info) {
+    playSfx("shift", shiftState?.combo || 1);
+    repelCb({ ...info, routed: true, shift: true });
+    shiftScoreEvent();
+  }
+
+  function judgeKey(key) {
+    if (!shiftState) return;
+    const row = rowByKey(key);
+    const threat = threats.find((item) => item.key === key) || null;
+    const mark = markById(key);
+    if (!shiftState.tool) {
+      if (threat) threat.wobble = reduced ? 0 : 0.15;
+      else if (mark) mark.wobble = reduced ? 0 : 0.15;
+      shiftCb({ type: "need" });
+      return;
+    }
+    const next = applyAnswer(shiftState, row, shiftState.tool);
+    const tool = shiftState.tool;
+    shiftState = next;
+    if (!next.ok) {
+      const text = hintFor(row);
+      if (threat) showThreatHint(threat, text);
+      else showMarkHint(mark, text);
+      shiftScoreEvent();
+      shiftCb({ type: "hint", key, text });
+      return;
+    }
+    if (shiftState.quiz) {
+      if (threat) threat.flash = 0.3;
+      rewardShift({ islandId: threat?.islandId || (key === "lantern" ? "hepa" : "amr"), tool, key });
+      advanceQuiz();
+      return;
+    }
+    if (threat) {
+      threat.shiftTool = tool;
+      threat.playerPush = true;
+      threat.freeze = 0.08;
+      const crew = crews.find((item) => item.threat === threat);
+      if (crew && !threat.local) {
+        crew.actTool = tool === "rx" ? "finish" : tool;
+        if (crew.phase === "wait") {
+          crew.phase = "run";
+          crew.t = 0;
+          crew.applied = false;
+          crew.actDone = false;
+          crew.mesh.visible = true;
+          crew.labelAnchor.visible = true;
+        }
+      }
+      if (reduced) threat.flash = 0.3;
+      else {
+        threat.squashT = 0;
+        burstAt(threat, next.combo >= 3);
+        kickShake();
+      }
+      beginSink(threat);
+      rewardShift({ islandId: threat.islandId, tool, key: threat.key });
+      return;
+    }
+    if (mark) {
+      mark.group.visible = false;
+      mark.backAt = elapsed + SHIFT_AWAY;
+      rewardShift({ islandId: key === "lantern" ? "hepa" : "amr", tool, key });
+    }
+  }
+
+  function useShift() {
+    const keys = shiftList();
+    if (!keys.length) return;
+    const index = shiftState.focus % keys.length;
+    judgeKey(keys[index]);
+  }
+
   function strike(threat, point) {
+    if (shiftState) {
+      if (!threat || threat.gone || threat.sinking || threat.away > 0) return;
+      judgeKey(threat.key);
+      holdRender = Math.max(holdRender, 0.45);
+      return;
+    }
     if (!threat || threat.gone || threat.sinking || threat.away > 0) return;
     const at = pointOf(point);
     if (threat.local) {
@@ -3263,13 +3681,14 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     stepVoyage();
     const idleFor = (performance.now() - lastInput) / 1000;
     const orbitQuiet = pointers.size === 0 && selected.size === 0 && personFocus < 0 && !flight && !coasting && !ride;
-    if (!reduced && !frozen && orbitQuiet && idleFor >= 6) goal.theta += step * 0.025;
+    if (!reduced && !frozen && !shiftState && orbitQuiet && idleFor >= 6) goal.theta += step * 0.025;
     if (!frozen) {
       stepThreats(step);
       stepPipi(step);
       stepSaucer(step);
       stepForest(step);
     }
+    if (shiftState && !shiftState.quiz && performance.now() >= shiftState.endsAt) endShift("time");
     if (!frozen && !reduced) stepIsleBits(step);
     if (personFocus >= 0 && !flight && !ride) {
       const at = people.spot(personFocus);
@@ -4017,7 +4436,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     orbitVel.phi = 0;
     coasting = false;
     let hit = pickHit(event);
-    if (event.pointerType === "touch" && hit?.kind !== "person" && hit?.kind !== "threat" && hit?.kind !== "egg") {
+    if (!shiftState && event.pointerType === "touch" && hit?.kind !== "person" && hit?.kind !== "threat" && hit?.kind !== "egg") {
       // The number sits above the mesh, so a ray through the badge often
       // hits the island in front. A badge within 28px is the one that was tapped.
       const pin = nearestPin(event);
@@ -4026,6 +4445,12 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     if (hit?.kind === "threat") {
       strike(threats[hit.index], event);
       canvas.style.cursor = "crosshair";
+      return;
+    }
+    if (shiftState) {
+      if (hit?.kind === "egg" && (hit.id === "lantern" || hit.id === "stripe")) judgeKey(hit.id);
+      canvas.style.cursor = "crosshair";
+      holdRender = Math.max(holdRender, 0.3);
       return;
     }
     canvas.style.cursor = hoverId ? "pointer" : "grab";
@@ -4683,6 +5108,25 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
         group.add(ring);
       }
     });
+    tagShiftMark("lantern", "dexNameLantern");
+    tagShiftMark("stripe", "dexNameStripe");
+  }
+
+  function tagShiftMark(id, nameKey) {
+    const islandId = id === "lantern" ? "hepa" : "amr";
+    const group = views.get(islandId)?.group.getObjectByName(id);
+    if (!group || shiftMarks.some((mark) => mark.id === id)) return;
+    const plateEl = document.createElement("div");
+    plateEl.className = "threat-name";
+    plateEl.dataset.key = id;
+    plateEl.setAttribute("role", "img");
+    plateEl.setAttribute("aria-label", t(nameKey));
+    plateEl.textContent = "";
+    const label = new CSS2DObject(plateEl);
+    label.position.set(0, 0.55, 0);
+    label.visible = false;
+    group.add(label);
+    shiftMarks.push({ id, group, plateEl, label, nameKey, wobble: 0, until: 0, backAt: 0 });
   }
 
   const eggHitGeo = new THREE.SphereGeometry(1, 8, 6);
@@ -5987,8 +6431,9 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       for (const mark of crewMarks) mark.el.textContent = t(mark.key);
       for (const mark of plateMarks) {
         const threat = mark.threat;
-        const key = threat?.plateMode === "do" ? (TOOL_KEY[threat.tool] || mark.key) : mark.key;
-        mark.el.textContent = t(key);
+        const key = threat?.plateMode === "do" ? (TOOL_KEY[threat.tool] || mark.key) : threat?.plateMode === "hint" ? "" : mark.key;
+        if (key) mark.el.textContent = t(key);
+        if (threat?.plateMode !== "hint") mark.el.setAttribute("aria-label", t(mark.key));
       }
       if (pipi?.labelEl) pipi.labelEl.textContent = t("eggPipiName");
       for (const egg of forestEggs) egg.labelEl.textContent = t(egg.nameKey);
@@ -6056,6 +6501,13 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     },
     onStrike(fn) { strikeCb = fn; },
     onRepel(fn) { repelCb = fn; },
+    onShift(fn) { shiftCb = typeof fn === "function" ? fn : () => {}; },
+    startShift,
+    endShift,
+    setShiftTool,
+    cycleShift,
+    useShift,
+    isShift: () => Boolean(shiftState),
     flyPipi,
     syncPipi,
     applySeason,
@@ -6106,6 +6558,20 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
           const glow = child.material?.emissive;
           if (glow && child.material.emissiveIntensity > 0 && glow.r + glow.g + glow.b > 0) errors.push(`${id} glows`);
         });
+      }
+      if (ROSTER.length !== 9) errors.push(`shift roster ${ROSTER.length}`);
+      for (const row of ROSTER) {
+        if (!row.accept?.length) errors.push(`shift accept ${row.key}`);
+      }
+      for (const threat of threats) {
+        const row = rowByKey(threat.key);
+        if (!row) errors.push(`shift roster missed ${threat.key}`);
+        else if (!threat.accept?.length || threat.accept.join(",") !== row.accept.join(",")) errors.push(`shift ${threat.key} accept`);
+      }
+      const shiftFlu = threats.find((threat) => threat.key === "flu");
+      if (!shiftFlu?.accept?.includes("shield") || !shiftFlu?.accept?.includes("wash")) errors.push("shift flu tools");
+      if (!shiftMarks.some((mark) => mark.id === "lantern") || !shiftMarks.some((mark) => mark.id === "stripe")) {
+        errors.push("shift marks");
       }
       const pipiHit = eggHits.find((hit) => hit.userData?.id === "pipi");
       if (!pipiHit || pipiHit.parent !== pipi?.group) errors.push("pipi pick left the bird");
