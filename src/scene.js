@@ -16,6 +16,7 @@ import { bootQuality, gpuName, markQualityOk, noteQualityLoss, qualityText, sett
 import { textureCanvas } from "./canvas2d.js";
 import { play as playSfx } from "./sfx.js";
 import { seasonSelfTest } from "./season.js";
+import { dexSelfTest } from "./dex.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -1034,7 +1035,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       event.stopPropagation();
       pinButton.dataset.struck = "1";
       setTimeout(() => { delete pinButton.dataset.struck; }, 400);
-      strike(threats[hit.index]);
+      strike(threats[hit.index], event);
     });
     pinButton.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -3024,8 +3025,15 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     placeTip();
   }
 
-  function strike(threat) {
+  function pointOf(point) {
+    const x = Number(point?.clientX);
+    const y = Number(point?.clientY);
+    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {};
+  }
+
+  function strike(threat, point) {
     if (!threat || threat.gone || threat.sinking || threat.away > 0) return;
+    const at = pointOf(point);
     if (threat.local) {
       playSfx("hit");
       strikeCb({
@@ -3034,6 +3042,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
         tool: threat.tool,
         key: threat.key,
         routed: false,
+        ...at,
       });
       holdRender = Math.max(holdRender, 0.3);
       return;
@@ -3083,6 +3092,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       tool: threat.tool,
       key: threat.key,
       routed,
+      ...at,
     };
     playSfx("hit");
     strikeCb(info);
@@ -3896,13 +3906,22 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     return -1;
   }
 
+  function eggPickable(obj) {
+    let node = obj.parent;
+    while (node) {
+      if (node.visible === false) return false;
+      node = node.parent;
+    }
+    return true;
+  }
+
   function pickHit(event) {
     const point = ndc(event);
     raycaster.far = Infinity;
     raycaster.setFromCamera(point, camera);
     const threatIndex = pickThreat();
     if (threatIndex >= 0) return { kind: "threat", index: threatIndex };
-    const eggHit = raycaster.intersectObjects(eggHits, false)[0];
+    const eggHit = raycaster.intersectObjects(eggHits.filter(eggPickable), false)[0];
     const personHit = people.pick(raycaster);
     const islandHit = raycaster.intersectObjects(hitboxes, false)[0];
     const eggBehind = eggHit && islandHit && eggHit.distance > islandHit.distance + 0.05;
@@ -4005,11 +4024,15 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       if (pin) hit = pin;
     }
     if (hit?.kind === "threat") {
-      strike(threats[hit.index]);
+      strike(threats[hit.index], event);
       canvas.style.cursor = "crosshair";
       return;
     }
     canvas.style.cursor = hoverId ? "pointer" : "grab";
+    if (hit) {
+      hit.x = event.clientX;
+      hit.y = event.clientY;
+    }
     pickCb(hit);
   }
   canvas.addEventListener("pointerup", endPointer);
@@ -4546,6 +4569,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       pivot.add(wing);
     }
     group.add(body, neck, head, bill, wingL, wingR);
+    group.add(eggBall("pipi", 0.35));
     group.traverse((child) => {
       if (!child.isMesh) return;
       child.castShadow = false;
@@ -4615,6 +4639,50 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     watch.group.add(perchLamp);
     saucer = makeSaucer(views.get("dengue").group);
     installForest();
+    installIslandMarks();
+  }
+
+  function addIslandMark(islandId, id, build) {
+    const view = views.get(islandId);
+    if (!view) return;
+    const group = new THREE.Group();
+    group.name = id;
+    build(group);
+    const hit = eggBall(id, 0.48);
+    group.add(hit);
+    // Same local frame as the saucer: +z is the near rim. The hit shares the group origin.
+    group.position.set(id === "stripe" ? -0.42 : 0.36, 0.78, MESH_R * 0.9);
+    group.traverse((child) => {
+      if (!child.isMesh) return;
+      child.castShadow = false;
+      child.receiveShadow = false;
+    });
+    view.group.add(group);
+  }
+
+  function installIslandMarks() {
+    const wood = new THREE.MeshStandardMaterial({ color: P.wood, roughness: 0.72, flatShading: true });
+    const cloth = new THREE.MeshStandardMaterial({ color: P.cloth, roughness: 0.8, flatShading: true });
+    const board = new THREE.MeshStandardMaterial({ color: P.board, roughness: 0.7, flatShading: true });
+    addIslandMark("hepa", "lantern", (group) => {
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.22, 8), wood);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.08, 6), board);
+      cap.position.y = 0.16;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.07), cloth);
+      panel.position.set(0.09, 0, 0);
+      group.add(body, cap, panel);
+    });
+    const ringA = new THREE.MeshStandardMaterial({ color: P.seasonFlag, roughness: 0.62, flatShading: true });
+    const ringB = new THREE.MeshStandardMaterial({ color: P.wood, roughness: 0.62, flatShading: true });
+    addIslandMark("amr", "stripe", (group) => {
+      for (let i = 0; i < 3; i += 1) {
+        const ring = new THREE.Mesh(unitTorus, i % 2 ? ringB : ringA);
+        ring.scale.setScalar(0.28 + i * 0.08);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = i * 0.05;
+        group.add(ring);
+      }
+    });
   }
 
   const eggHitGeo = new THREE.SphereGeometry(1, 8, 6);
@@ -5803,6 +5871,16 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     window.__island = Object.assign(window.__island ?? {}, {
       seasonFlag: seasonFlagState,
       pipiState,
+      strikeKey(key) {
+        const threat = threats.find((item) => item.key === key);
+        if (!threat) return false;
+        strike(threat, { clientX: 80, clientY: 80 });
+        return true;
+      },
+      pickEgg(id) {
+        pickCb({ kind: "egg", id, x: 120, y: 140 });
+        return true;
+      },
     });
   }
 
@@ -6011,6 +6089,26 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     selfTest() {
       const errors = [];
       errors.push(...seasonSelfTest());
+      errors.push(...dexSelfTest());
+      for (const [id, islandId] of [["lantern", "hepa"], ["stripe", "amr"]]) {
+        const view = views.get(islandId);
+        const mark = view?.group.getObjectByName(id);
+        if (!mark || mark.parent !== view.group) {
+          errors.push(`${id} is not on ${islandId}`);
+          continue;
+        }
+        if (forestEggs.some((egg) => egg.id === id)) errors.push(`${id} is listed as a forest egg`);
+        const radial = Math.hypot(mark.position.x, mark.position.z);
+        if (radial < MESH_R * 0.75 || radial > MESH_R * 1.08) errors.push(`${id} radial ${radial.toFixed(2)}`);
+        const hit = mark.children.find((child) => child.userData?.id === id);
+        if (!hit || hit.position.lengthSq() > 1e-6) errors.push(`${id} hit left the body`);
+        mark.traverse((child) => {
+          const glow = child.material?.emissive;
+          if (glow && child.material.emissiveIntensity > 0 && glow.r + glow.g + glow.b > 0) errors.push(`${id} glows`);
+        });
+      }
+      const pipiHit = eggHits.find((hit) => hit.userData?.id === "pipi");
+      if (!pipiHit || pipiHit.parent !== pipi?.group) errors.push("pipi pick left the bird");
       let flagMeshes = 0;
       scene.traverse((obj) => { if (obj.name === "kit-flag") flagMeshes += 1; });
       if (flagMeshes !== 1) errors.push(`flag meshes ${flagMeshes}`);

@@ -5,6 +5,7 @@ import { load as loadPassport, markEgg, markFlow as stampFlow, markItem as stamp
 import { bestOf, clearArcade, createArcade, starSum } from "./arcade.js";
 import { cardDate, clearPostcard, drawPostcard, holdToSave, loadPostcard, savePostcard } from "./postcard.js";
 import { clearSeason, isoDate, loadSeason, parseDay, pipiHome, saveSeason, seasonBoard, seasonById, seasonDone, seasonNoteKey, yearKey } from "./season.js";
+import { allOpen, CELLS, GROUPS, clearDex, emptyDex, hasFresh, isGold, loadDex, markLooked, noteBeat, noteEgg, noteStrike, readyGroups, saveDex } from "./dex.js";
 import { isOn, play as playSfx, toggle as toggleSound } from "./sfx.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
@@ -196,7 +197,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const hud = document.querySelector(".hud");
   const passportHud = document.createElement("div");
   passportHud.className = "passport-hud";
-  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn postcard-go" id="postcard-go"></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span>`;
+  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span>`;
   hud.append(passportHud);
   const postcard = document.createElement("section");
   postcard.id = "postcard";
@@ -214,9 +215,17 @@ export function mount({ scene, islands, flows, setPaused }) {
   const seasonDate = parseDay(cardDate(location.search)) || new Date();
   const board = seasonBoard(seasonDate);
   let seasonCard = loadSeason();
+  let dexCard = loadDex();
+  let dexShown = "";
+  let dexFocus = CELLS[0].id;
   passportHud.querySelector("#postcard-go").addEventListener("click", () => openPostcard("card"));
   const stickerPack = passportHud.querySelector("#sticker-pack");
   stickerPack.addEventListener("click", (event) => {
+    const dexMark = event.target.closest("[data-dex-sticker]");
+    if (dexMark) {
+      openDexSticker(dexMark.dataset.dexSticker);
+      return;
+    }
     const seasonMark = event.target.closest("[data-season-sticker]");
     if (seasonMark) {
       openSeasonSticker(seasonMark.dataset.seasonSticker);
@@ -226,6 +235,11 @@ export function mount({ scene, islands, flows, setPaused }) {
     if (button) openSticker(button.dataset.sticker);
   });
   stickerPack.addEventListener("focusin", (event) => {
+    const dexMark = event.target.closest("[data-dex-sticker]");
+    if (dexMark) {
+      openDexSticker(dexMark.dataset.dexSticker);
+      return;
+    }
     const seasonMark = event.target.closest("[data-season-sticker]");
     if (seasonMark) {
       openSeasonSticker(seasonMark.dataset.seasonSticker);
@@ -279,6 +293,17 @@ export function mount({ scene, islands, flows, setPaused }) {
     selectScenario("health", event);
   });
   seasonBtn.addEventListener("click", () => showSeasonMile(true));
+  const BOOK_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4.5 5.5h6c1.1 0 2 .5 2.5 1.3.5-.8 1.4-1.3 2.5-1.3h4V18h-4c-1.1 0-2 .4-2.5 1-.5-.6-1.4-1-2.5-1h-6z"/><path fill="none" stroke="currentColor" stroke-width="1.8" d="M12 6.8V19"/></svg>`;
+  const dexBtn = passportHud.querySelector("#dex-go");
+  const dex = document.createElement("section");
+  dex.id = "dex";
+  dex.hidden = true;
+  dex.setAttribute("role", "dialog");
+  dex.setAttribute("aria-modal", "true");
+  dex.setAttribute("aria-labelledby", "dex-title");
+  dex.innerHTML = `<div class="dex-card"><header class="dex-head"><h2 id="dex-title"></h2><button type="button" class="btn" data-dex-close></button></header><div class="dex-grid"></div><div id="dex-detail"></div><p id="dex-page" hidden></p></div>`;
+  document.body.append(dex);
+  dexBtn.addEventListener("click", () => openDex());
   guide.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || guide.hidden) return;
     event.preventDefault();
@@ -351,6 +376,10 @@ export function mount({ scene, islands, flows, setPaused }) {
     for (const button of document.querySelectorAll("#sticker-row [data-sticker]")) {
       button.setAttribute("aria-pressed", "false");
     }
+    dexShown = "";
+    for (const button of document.querySelectorAll("#dex-row [data-dex-sticker]")) {
+      button.setAttribute("aria-pressed", "false");
+    }
   }
 
   function openSticker(id) {
@@ -363,6 +392,10 @@ export function mount({ scene, islands, flows, setPaused }) {
     line.textContent = t(row[2]);
     for (const button of document.querySelectorAll("#sticker-row [data-sticker]")) {
       button.setAttribute("aria-pressed", String(button.dataset.sticker === id));
+    }
+    dexShown = "";
+    for (const button of document.querySelectorAll("#dex-row [data-dex-sticker]")) {
+      button.setAttribute("aria-pressed", "false");
     }
   }
 
@@ -428,6 +461,15 @@ export function mount({ scene, islands, flows, setPaused }) {
       }
       seasonRow.hidden = marks.length === 0;
     }
+    const dexKeys = readyGroups(dexCard);
+    const dexRow = document.getElementById("dex-row");
+    if (dexRow) {
+      dexRow.innerHTML = dexKeys.map((id) => {
+        const group = GROUPS.find((item) => item.id === id);
+        return `<button type="button" class="sticker" data-dex-sticker="${esc(id)}" aria-pressed="${id === dexShown}">${esc(t(group.nameKey))}</button>`;
+      }).join("");
+      dexRow.hidden = dexKeys.length === 0;
+    }
     if (line) {
       if (seasonShown === "all") {
         line.hidden = false;
@@ -435,6 +477,10 @@ export function mount({ scene, islands, flows, setPaused }) {
       } else if (seasonShown && seasonCard.stickers[seasonShown]) {
         line.hidden = false;
         line.textContent = seasonLabel(seasonShown);
+      } else if (dexShown && dexKeys.includes(dexShown)) {
+        line.hidden = false;
+        const group = GROUPS.find((item) => item.id === dexShown);
+        line.textContent = group ? t(group.nameKey) : dexShown;
       } else {
         const open = got.find(([id]) => id === stickerShown);
         if (open) {
@@ -443,6 +489,7 @@ export function mount({ scene, islands, flows, setPaused }) {
         } else {
           stickerShown = "";
           seasonShown = "";
+          dexShown = "";
           line.hidden = true;
           line.textContent = "";
         }
@@ -717,11 +764,13 @@ export function mount({ scene, islands, flows, setPaused }) {
     if (!q) return;
     const hit = q.includes("琵琵") || q.includes("黑面琵鷺") || q.includes("pipi") || q.includes("ピピ");
     if (!hit || !scene.flyPipi()) return;
+    takeDex(noteEgg(dexCard, "pipi"), null);
     if (markEgg(book, "fly")) paintPassport(false);
     showMile("eggPipi");
   }
 
   function openFlock() {
+    takeDex(noteEgg(dexCard, "flock"), null);
     if (markEgg(book, "flock")) paintPassport(false);
     showMile("eggFlock");
   }
@@ -844,6 +893,238 @@ export function mount({ scene, islands, flows, setPaused }) {
     seasonBtn.textContent = t("seasonGo");
     seasonBtn.setAttribute("aria-label", t("seasonGo"));
   }
+
+  function motionStill() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function iconSvg(cell) {
+    const icon = cell.icon;
+    if (icon === "virus") {
+      const body = cell.id === "entero" ? "#5aa86a" : "#d2694a";
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="11" fill="${body}"/><g stroke="#ffd0a8" stroke-width="3" stroke-linecap="round"><path d="M32 6v10M32 48v10M6 32h10M48 32h10M14 14l8 8M42 42l8 8M50 14l-8 8M14 50l8-8"/></g></svg>`;
+    }
+    if (icon === "spots") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="16" fill="#f2ede2"/><circle cx="24" cy="26" r="3" fill="#c45a3a"/><circle cx="36" cy="24" r="2.4" fill="#c45a3a"/><circle cx="40" cy="34" r="3" fill="#c45a3a"/><circle cx="28" cy="38" r="2.2" fill="#c45a3a"/><circle cx="34" cy="42" r="1.8" fill="#c45a3a"/></svg>`;
+    }
+    if (icon === "rod") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="18" y="26" width="28" height="12" rx="6" fill="#91bb70"/><path stroke="#e5ebd4" stroke-width="2" stroke-linecap="round" d="M46 28l10 2M46 32l12 1M46 36l10-1"/></svg>`;
+    }
+    if (icon === "mosquito" || icon === "round") {
+      const belly = icon === "round" ? "#8a7a5c" : "#f2ede2";
+      const dark = icon === "round" ? "#2a2026" : "#2a2630";
+      const wing = icon === "round" ? "#8aa4b4" : "#dff3ff";
+      const ry = icon === "round" ? 12 : 8;
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="18" cy="20" rx="12" ry="6" fill="${wing}" transform="rotate(-24 18 20)"/><ellipse cx="18" cy="44" rx="12" ry="6" fill="${wing}" transform="rotate(24 18 44)"/><ellipse cx="36" cy="32" rx="8" ry="${ry}" fill="${belly}"/><circle cx="22" cy="32" r="5" fill="${dark}"/><path stroke="${dark}" stroke-width="2" stroke-linecap="round" d="M16 32H8M30 40l-6 10M34 42l2 12M40 40l8 8"/></svg>`;
+    }
+    if (icon === "lantern") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#9a7d62" d="M24 14h16l-3 8H27z"/><path fill="#a67c52" d="M22 22h20l-3 24H25z"/><rect x="30" y="26" width="6" height="14" fill="#e7d3c4"/></svg>`;
+    }
+    if (icon === "rings") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="40" rx="18" ry="7" fill="none" stroke="#7f9468" stroke-width="4"/><ellipse cx="32" cy="32" rx="14" ry="6" fill="none" stroke="#a67c52" stroke-width="4"/><ellipse cx="32" cy="24" rx="10" ry="5" fill="none" stroke="#7f9468" stroke-width="4"/></svg>`;
+    }
+    if (icon === "mite") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="34" cy="36" rx="10" ry="6" fill="#2a2026"/><circle cx="42" cy="32" r="2.5" fill="#8a7a5c"/></svg>`;
+    }
+    if (icon === "coil") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="none" stroke="#91bb70" stroke-width="4" stroke-linecap="round" d="M16 40c6-14 26-14 32 0-6 10-26 10-32 0 4-8 18-8 22 0"/></svg>`;
+    }
+    if (icon === "flock") {
+      return `<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="none" stroke="#2a2630" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M8 36l10-8 10 8M26 28l10-8 10 8M40 38l8-6 8 6"/></svg>`;
+    }
+    return `<svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="30" cy="36" rx="10" ry="6" fill="#fbf8f2"/><path fill="#2a2630" d="M18 32c2-6 8-8 12-4 4-6 12-4 12 2-6 1-8 4-12 4s-8-2-12-2z"/><path fill="#2a2630" d="M16 34h-8l3 2z"/></svg>`;
+  }
+
+  function paintDexButton() {
+    dexBtn.innerHTML = `${BOOK_ICON}<i class="dex-dot"${hasFresh(dexCard) ? "" : " hidden"}></i>`;
+    dexBtn.setAttribute("aria-label", t("dexGo"));
+  }
+
+  function dexDoLines(cell) {
+    if (cell.id === "aedes") return [actionLine("dengue"), actionLine("border")].filter(Boolean);
+    if (cell.id === "measles") return [t("germDoMeasles")];
+    if (cell.id === "dusk") return [t("germDoDusk")];
+    if (cell.id === "flu" || cell.id === "entero" || cell.id === "tb") return [actionLine(cell.id)].filter(Boolean);
+    if (cell.copy === "island") {
+      const label = byId.get(cell.islandId)?.actions?.[0]?.label || "";
+      return label ? [label] : [];
+    }
+    return [];
+  }
+
+  function dexWhatLines(cell) {
+    if (cell.id === "aedes") return [t("germWhatDengue"), t("germWhatBorder")];
+    if (cell.copy === "germ") {
+      const suffix = { flu: "Flu", entero: "Entero", tb: "Tb", measles: "Measles", dusk: "Dusk" }[cell.id];
+      return suffix ? [t(`germWhat${suffix}`)] : [];
+    }
+    if (cell.copy === "island") return [byId.get(cell.islandId)?.blurbKid || ""].filter(Boolean);
+    if (cell.eggKey) return [t(cell.eggKey)];
+    return [];
+  }
+
+  function dexHowLines(cell) {
+    if (cell.id === "aedes") return [t("germHowDengue"), t("germHowBorder")];
+    if (cell.copy !== "germ") return [];
+    const suffix = { flu: "Flu", entero: "Entero", tb: "Tb", measles: "Measles", dusk: "Dusk" }[cell.id];
+    return suffix ? [t(`germHow${suffix}`)] : [];
+  }
+
+  function dexDetail(cell) {
+    if (!dexCard.seen[cell.id]) return `<p class="dex-clue">${esc(t(cell.clueKey))}</p>`;
+    const group = GROUPS.find((item) => item.id === cell.group);
+    const tag = group ? `<p class="dex-tag">${esc(t(group.nameKey))}</p>` : "";
+    const note = cell.id === "flock" ? `<p class="dex-note">${esc(t("dexNotGerm"))}</p>` : "";
+    const what = dexWhatLines(cell).map((line) => `<p>${esc(line)}</p>`).join("");
+    const how = dexHowLines(cell);
+    const howHtml = how.length ? `<p class="k">${esc(t("germHowLabel"))}</p>${how.map((line) => `<p>${esc(line)}</p>`).join("")}` : "";
+    const dos = dexDoLines(cell);
+    const doHtml = dos.length ? `<p class="k">${esc(t("germDoLabel"))}</p>${dos.map((line) => `<p>${esc(line)}</p>`).join("")}` : "";
+    const whatHtml = cell.copy === "germ" || cell.copy === "island"
+      ? `<p class="k">${esc(t("germWhatLabel"))}</p>${what}`
+      : what;
+    return `${tag}${note}<h3>${esc(t(cell.nameKey))}</h3>${whatHtml}${howHtml}${doHtml}`;
+  }
+
+  function cellClass(cell) {
+    if (!dexCard.seen[cell.id]) return "dex-cell is-hide";
+    if (cell.spots) return isGold(dexCard, cell.id) ? "dex-cell is-gold" : "dex-cell is-bronze";
+    return "dex-cell is-open";
+  }
+
+  function paintDex() {
+    dex.querySelector("#dex-title").textContent = t("dexTitle");
+    dex.querySelector("[data-dex-close]").textContent = t("close");
+    const grid = dex.querySelector(".dex-grid");
+    const keep = document.activeElement?.classList?.contains("dex-cell") ? document.activeElement.dataset.dex : "";
+    grid.innerHTML = CELLS.map((cell) => {
+      const open = Boolean(dexCard.seen[cell.id]);
+      const beat = Boolean(dexCard.beat[cell.id]);
+      const label = open ? t(cell.nameKey) : t(cell.clueKey);
+      const stamp = beat ? "" : " hidden";
+      return `<button type="button" class="${cellClass(cell)}" data-dex="${esc(cell.id)}" aria-pressed="${cell.id === dexFocus}" aria-label="${esc(label)}"><span class="dex-ico">${iconSvg(cell)}</span><span class="dex-cap">${esc(open ? t(cell.nameKey) : t(cell.clueKey))}</span><span class="dex-stamp"${stamp}>${esc(t("dexBeat"))}</span></button>`;
+    }).join("");
+    const picked = CELLS.find((cell) => cell.id === dexFocus) || CELLS[0];
+    dex.querySelector("#dex-detail").innerHTML = dexDetail(picked);
+    const page = dex.querySelector("#dex-page");
+    const done = allOpen(dexCard);
+    page.hidden = !done;
+    page.textContent = done ? `${t("dexPage")} ${t("dexDone")}` : "";
+    if (keep) grid.querySelector(`[data-dex="${keep}"]`)?.focus();
+  }
+
+  function openDex() {
+    dexCard = saveDex(markLooked(dexCard, Date.now()));
+    paintDexButton();
+    paintDex();
+    dex.hidden = false;
+    const first = dex.querySelector(".dex-cell");
+    (first || dex.querySelector("[data-dex-close]")).focus();
+  }
+
+  function closeDex() {
+    if (dex.hidden) return;
+    dex.hidden = true;
+    dexBtn.focus();
+  }
+
+  function flyDex(x, y) {
+    if (motionStill() || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const fly = document.createElement("i");
+    fly.className = "dex-fly";
+    fly.setAttribute("aria-hidden", "true");
+    const end = dexBtn.getBoundingClientRect();
+    fly.style.left = `${x}px`;
+    fly.style.top = `${y}px`;
+    document.body.append(fly);
+    const dx = end.left + end.width / 2 - x;
+    const dy = end.top + end.height / 2 - y;
+    const job = fly.animate(
+      [
+        { transform: "translate(0, 0) scale(1)", opacity: 1 },
+        { transform: `translate(${dx}px, ${dy}px) scale(0.35)`, opacity: 0.15 },
+      ],
+      { duration: 400, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" },
+    );
+    const done = () => fly.remove();
+    job.finished.then(done, done);
+  }
+
+  function takeDex(result, point) {
+    if (!result.changed) return;
+    let next = result.card;
+    if (!dex.hidden) next = markLooked(next, Date.now());
+    dexCard = saveDex(next);
+    paintDexButton();
+    paintPassport(false);
+    if (!dex.hidden) paintDex();
+    if (result.fresh) {
+      playSfx("pop");
+      flyDex(point?.x, point?.y);
+    }
+  }
+
+  function openDexSticker(id) {
+    const line = document.getElementById("sticker-line");
+    if (!line || !readyGroups(dexCard).includes(id)) return;
+    dexShown = id;
+    seasonShown = "";
+    stickerShown = "";
+    line.hidden = false;
+    const group = GROUPS.find((item) => item.id === id);
+    line.textContent = group ? t(group.nameKey) : id;
+    for (const button of document.querySelectorAll("#dex-row [data-dex-sticker]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.dexSticker === id));
+    }
+    for (const button of document.querySelectorAll("#season-row [data-season-sticker]")) {
+      button.setAttribute("aria-pressed", "false");
+    }
+    for (const button of document.querySelectorAll("#sticker-row [data-sticker]")) {
+      button.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  dex.addEventListener("click", (event) => {
+    if (event.target === dex || event.target.closest("[data-dex-close]")) {
+      closeDex();
+      return;
+    }
+    const cellBtn = event.target.closest(".dex-cell");
+    if (!cellBtn) return;
+    dexFocus = cellBtn.dataset.dex;
+    paintDex();
+    dex.querySelector(`[data-dex="${dexFocus}"]`)?.focus();
+  });
+  dex.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeDex();
+      return;
+    }
+    const cells = [...dex.querySelectorAll(".dex-cell")];
+    const cols = window.matchMedia("(max-width: 700px)").matches ? 3 : 4;
+    const index = cells.indexOf(document.activeElement);
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (index < 0) return;
+      event.preventDefault();
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" ? cols : -cols;
+      cells[Math.max(0, Math.min(cells.length - 1, index + step))].focus();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = [dex.querySelector("[data-dex-close]"), ...cells].filter(Boolean);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
 
   function showMile(key, vars) {
     mile.dataset.key = key;
@@ -1260,6 +1541,8 @@ export function mount({ scene, islands, flows, setPaused }) {
     paintPassport(false);
     paintGuideCopy();
     paintSeasonButton();
+    paintDexButton();
+    if (!dex.hidden) paintDex();
     paintMission();
     syncDrawerButton();
     markTabs(activeTabMark());
@@ -1910,6 +2193,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const cardAt = new Map();
   scene.onStrike((info) => {
     if (!info) return;
+    takeDex(noteStrike(dexCard, info), info);
     const cardId = info.key || info.islandId;
     const prev = cardAt.get(cardId);
     if (prev != null && performance.now() - prev < 20000) return;
@@ -1918,6 +2202,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   });
   scene.onRepel((info) => {
     if (!info) return;
+    takeDex(noteBeat(dexCard, info), info);
     game.repelled[info.islandId] = (Number(game.repelled[info.islandId]) || 0) + 1;
     game.total += 1;
     if (markEgg(book, "repel")) paintPassport(false);
@@ -1944,6 +2229,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       openPerson(hit.index);
       return;
     }
+    if (hit.kind === "egg") takeDex(noteEgg(dexCard, hit.id), hit);
     if (hit.kind === "egg" && hit.id === "saucer") {
       if (scene.tipSaucer()) {
         if (markEgg(book, "saucer")) paintPassport(false);
@@ -1963,6 +2249,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       if (hit.id === "lepto") grantSeason(false);
       return;
     }
+    if (hit.kind === "egg") return;
     if (hit.kind === "item") selectItem(hit.islandId, hit.itemId);
     else selectIsland(hit.islandId);
   });
@@ -2239,6 +2526,10 @@ export function mount({ scene, islands, flows, setPaused }) {
     postcardCard = { v: 1, to: "family", sign: "", sent: 0 };
     clearSeason();
     seasonCard = { v: 1, seen: {}, stickers: {} };
+    clearDex();
+    dexCard = emptyDex();
+    dexShown = "";
+    closeDex();
     seasonShown = "";
     scene.restoreSaucer();
     stampFreshId = null;
@@ -2286,6 +2577,10 @@ export function mount({ scene, islands, flows, setPaused }) {
       paintSound();
     } else if (event.key === "Escape") {
       if (arcade.isOpen()) return;
+      if (!dex.hidden) {
+        closeDex();
+        return;
+      }
       if (!$("lang-pop").hidden) {
         $("lang-pop").hidden = true;
         paintLangButton();

@@ -286,6 +286,11 @@ export function play(name, id) {
     tone({ type: "sine", freq: 520, freqTo: 180, dur: 0.12, gain: 0.06 });
     return;
   }
+  if (name === "pop") {
+    count(name);
+    tone({ type: "sine", freq: 520, freqTo: 880, dur: 0.06, gain: 0.12 });
+    return;
+  }
   if (name === "thud") {
     count(name);
     tone({ type: "sine", freq: 140, dur: 0.08, gain: 0.16 });
