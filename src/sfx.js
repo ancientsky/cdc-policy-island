@@ -222,6 +222,13 @@ export function play(name, id) {
     tone({ type: "sine", freq, dur: 0.08, gain: 0.1 });
     return;
   }
+  if (name === "wash") {
+    count(name);
+    const step = Math.max(0, Math.min(6, Math.floor(Number(id) || 1) - 1));
+    const freq = 392 * (2 ** (step / 12));
+    tone({ type: "sine", freq, freqTo: freq * 1.8, dur: 0.12, gain: 0.09 });
+    return;
+  }
   if (name === "repel") {
     count(name);
     tone({ type: "sine", freq: 1047, dur: 0.07, gain: 0.1 });

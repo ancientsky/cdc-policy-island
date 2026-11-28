@@ -2433,3 +2433,53 @@ body.is-shift .dial { display: none; }
 @media (max-width: 980px) {
   #shift-go { left: 12px; bottom: calc(var(--sheet-peek) + 76px); }
 }
+.arcade-wash { position: absolute; inset: 0; outline: none; }
+.arcade-wash-hud {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  font: 700 var(--fs-sm)/1.2 var(--sans);
+  color: var(--ink);
+}
+.arcade-wash-glyph { font: 700 var(--fs-2xl)/1 var(--serif); }
+.arcade-wash-actions {
+  position: absolute;
+  z-index: 2;
+  left: 8px;
+  right: 8px;
+  bottom: 76px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.arcade-wash-actions .btn {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+}
+.arcade-wash-actions .btn[hidden] { display: none; }
+.arcade-wash-actions .btn:disabled { opacity: 0.45; }
+.arcade-detail { margin: 0; font: 700 var(--fs-sm)/1.4 var(--sans); color: var(--ink); }
+.arcade-detail[hidden] { display: none; }
+.arcade-wash-mark {
+  font: 700 22px var(--serif);
+  fill: var(--ink);
+}
+.arcade-wash-zone { fill: transparent; stroke: var(--line); stroke-width: 2; }
+.arcade-wash-zone.is-lit { stroke: var(--teal); stroke-width: 4; }
+.arcade-wash-dot.is-wrap { stroke: var(--teal); stroke-width: 2; }
+.arcade-wash-bubble {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0);
+  transition: transform 0.25s linear;
+}
+.arcade-wash-bubble.is-on { transform: scale(1); }
+.arcade-wash.is-reduced .arcade-wash-bubble { transition: none; }
+.arcade-wash.is-reduced .arcade-wash-glass { display: none; }

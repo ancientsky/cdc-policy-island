@@ -55,6 +55,23 @@ import {
   scoreFor as dotsScore,
 } from "./arcade/dots.js";
 import {
+  WASH,
+  ZONES,
+  canRinse,
+  chooseGel,
+  chooseSoap,
+  createWash,
+  dry,
+  freshWash,
+  leftByZone,
+  rinse,
+  scoreFor as washScore,
+  scrubSample,
+  splash,
+  starsFor as washStars,
+  wet,
+} from "./arcade/wash.js";
+import {
   ROSTER,
   SHIFT_QUIZ,
   accepts,
@@ -67,7 +84,7 @@ import {
 } from "./arcade/shift.js";
 
 const KEY = "cdc-island-arcade-v1";
-const CHALLENGES = [WATER, SNEEZE, RX, DOTS];
+const CHALLENGES = [WATER, SNEEZE, RX, DOTS, WASH];
 const POLITE = /です|ます|ください|ました/;
 
 export function cleanLatency(value) {
@@ -199,7 +216,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-labelledby", "arcade-title");
-  root.innerHTML = `<button type="button" class="arcade-x" data-arcade="back"></button><div class="arcade-stage"><div class="arcade-panel" data-panel="cover"><h2 id="arcade-title"></h2><p class="arcade-rule"></p><ul class="arcade-gestures"></ul><p class="arcade-note" data-saucer hidden></p><button type="button" class="btn btn--solid" data-arcade="start"></button></div><div class="arcade-panel" data-panel="count" hidden><b class="arcade-count">3</b></div><div class="arcade-panel" data-panel="play" hidden><div class="arcade-board"></div><p class="arcade-toast" role="status"></p></div><div class="arcade-panel" data-panel="pause" hidden><button type="button" class="btn btn--solid" data-arcade="resume"></button></div><div class="arcade-panel" data-panel="result" hidden><p class="arcade-result-stars"></p><p class="arcade-best"></p><div class="sheet-say"><div class="guide-face"></div><p class="arcade-close-line"></p></div><button type="button" class="btn btn--solid" data-arcade="again"></button><button type="button" class="btn" data-arcade="back"></button></div></div>`;
+  root.innerHTML = `<button type="button" class="arcade-x" data-arcade="back"></button><div class="arcade-stage"><div class="arcade-panel" data-panel="cover"><h2 id="arcade-title"></h2><p class="arcade-rule"></p><ul class="arcade-gestures"></ul><p class="arcade-note" data-saucer hidden></p><button type="button" class="btn btn--solid" data-arcade="start"></button></div><div class="arcade-panel" data-panel="count" hidden><b class="arcade-count">3</b></div><div class="arcade-panel" data-panel="play" hidden><div class="arcade-board"></div><p class="arcade-toast" role="status"></p></div><div class="arcade-panel" data-panel="pause" hidden><button type="button" class="btn btn--solid" data-arcade="resume"></button></div><div class="arcade-panel" data-panel="result" hidden><p class="arcade-result-stars"></p><p class="arcade-best"></p><p class="arcade-detail" hidden></p><div class="sheet-say"><div class="guide-face"></div><p class="arcade-close-line"></p></div><button type="button" class="btn btn--solid" data-arcade="again"></button><button type="button" class="btn" data-arcade="back"></button></div></div>`;
   document.body.append(root);
 
   const board = root.querySelector(".arcade-board");
@@ -247,6 +264,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
   const sneeze = createSneeze(board, hooks);
   const rx = createRx(board, hooks);
   const dots = createDots(board, hooks);
+  const wash = createWash(board, hooks);
   let active = water;
   let activeMeta = WATER;
 
@@ -254,6 +272,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     if (id === "sneeze") return { meta: SNEEZE, game: sneeze };
     if (id === "rx") return { meta: RX, game: rx };
     if (id === "dots") return { meta: DOTS, game: dots };
+    if (id === "wash") return { meta: WASH, game: wash };
     return { meta: WATER, game: water };
   }
 
@@ -262,6 +281,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     sneeze.stop();
     rx.stop();
     dots.stop();
+    wash.stop();
   }
 
   function show(name) {
@@ -360,6 +380,12 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
       stars: info.best?.stars || 0,
       score: info.best?.score || 0,
     });
+    const detail = root.querySelector(".arcade-detail");
+    if (detail) {
+      const text = info.detail || "";
+      detail.hidden = !text;
+      detail.textContent = text;
+    }
     root.querySelector(".arcade-close-line").textContent = t(activeMeta.closeKey);
     if (info.stars >= 1) play("star");
     root.querySelector("[data-arcade=again]").focus();
@@ -688,6 +714,93 @@ export function selfTest() {
     }
     const line = uiText("ja", key);
     if (!POLITE.test(line) || line.includes("ません")) errors.push(`arcade ja ${key} is not polite`);
+  }
+  if (missionExtension("wash") !== "") errors.push("wash extends a mission");
+  if (ZONES.length !== 7) errors.push(`wash zones ${ZONES.length}`);
+  const washDotCount = ZONES.reduce((sum, zone) => sum + zone.dots, 0);
+  if (washDotCount !== 30) errors.push(`wash dots ${washDotCount}`);
+  for (const zone of ZONES) {
+    if (zone.w < 40 || zone.h < 40) errors.push(`wash zone ${zone.id} ${zone.w}x${zone.h}`);
+  }
+  const washGel = chooseGel(freshWash());
+  if (!washGel.gelWarned || washGel.soap !== "soap" || washGel.soapFirst || washGel.step !== "pick") errors.push("wash gel");
+  const washSoap = chooseSoap(freshWash());
+  if (!washSoap.soapFirst || washSoap.step !== "wet") errors.push("wash soap first");
+  const washAfterGel = chooseSoap(washGel);
+  if (washAfterGel.soapFirst || washAfterGel.step !== "wet") errors.push("wash soap after gel");
+  let washOutside = wet(washSoap);
+  for (let i = 0; i < 199; i += 1) washOutside = scrubSample(washOutside, { moved: true, inZone: false });
+  if (washOutside.scrubMs !== 19900 || washOutside.zoneIndex !== 0 || canRinse(washOutside)) errors.push("wash outside 199");
+  const washStill = scrubSample(washOutside, { moved: false, inZone: true });
+  if (washStill.scrubMs !== 19900 || washStill.zoneIndex !== 0) errors.push("wash still pointer");
+  washOutside = scrubSample(washOutside, { moved: true, inZone: false });
+  if (washOutside.scrubMs !== 20000 || washOutside.zoneIndex !== 0 || !canRinse(washOutside)) errors.push("wash outside 200");
+  const washEmptyRinse = rinse(washOutside);
+  if (washEmptyRinse.dots.some((dot) => dot.gone) || washEmptyRinse.step !== "splash") errors.push("wash outside rinse");
+  let washFull = wet(chooseSoap(freshWash()));
+  for (let i = 0; i < 210; i += 1) washFull = scrubSample(washFull, { moved: true, inZone: true });
+  if (washFull.zoneIndex !== 7 || washFull.scrubMs !== 20000 || !canRinse(washFull)) errors.push("wash full scrub");
+  washFull = dry(splash(rinse(washFull)));
+  if (washFull.step !== "done" || washScore(washFull) !== 450 || washStars(washFull) !== 3) errors.push("wash soap score");
+  if (leftByZone(washFull).length !== 0) errors.push("wash soap leftovers");
+  let washGelRound = wet(chooseSoap(chooseGel(freshWash())));
+  for (let i = 0; i < 210; i += 1) washGelRound = scrubSample(washGelRound, { moved: true, inZone: true });
+  washGelRound = dry(splash(rinse(washGelRound)));
+  if (washGelRound.soapFirst || washScore(washGelRound) !== 400 || washStars(washGelRound) !== 3) errors.push("wash gel score");
+  function washCleared(count, extra) {
+    const base = freshWash();
+    let left = count;
+    return {
+      ...base,
+      scrubMs: extra.scrubMs,
+      splashed: extra.splashed,
+      dots: base.dots.map((dot) => {
+        if (left <= 0) return dot;
+        left -= 1;
+        return { ...dot, gone: true };
+      }),
+    };
+  }
+  if (washStars(washCleared(18, { scrubMs: 0, splashed: false })) !== 1) errors.push("wash star 18");
+  if (washStars(washCleared(26, { scrubMs: 20000, splashed: false })) !== 2) errors.push("wash star 26 full");
+  if (washStars(washCleared(26, { scrubMs: 0, splashed: false })) !== 1) errors.push("wash star 26 short");
+  if (washStars(washCleared(30, { scrubMs: 20000, splashed: false })) !== 2) errors.push("wash star clean no splash");
+  if (washStars(washCleared(30, { scrubMs: 20000, splashed: true })) !== 3) errors.push("wash star clean splash");
+  if (washStars(washCleared(17, { scrubMs: 20000, splashed: true })) !== 0) errors.push("wash star 17");
+  const washKeys = ["arcadeWashGo", "arcadeWashTitle", "arcadeWashRule", "arcadeWashClose", "arcadeWashGel", "arcadeWashScrub", "arcadeWashSplash", "arcadeWashSoap", "arcadeWashSanitizer", "arcadeWashWet", "arcadeWashRinse", "arcadeWashSplashBtn", "arcadeWashDry", "arcadeWashPalm", "arcadeWashBack", "arcadeWashGap", "arcadeWashKnuckle", "arcadeWashThumb", "arcadeWashTip", "arcadeWashWrist", "arcadeWashLeft", "arcadeWashClean", "arcadeWashPercent", "arcadeWashMarks"];
+  for (const key of washKeys) {
+    for (const code of ["zh", "en", "ja"]) {
+      if (!uiText(code, key)) errors.push(`wash missing ${code} ${key}`);
+    }
+  }
+  if (!String(uiText("zh", "arcadeWashMarks")).includes("腕") || !String(uiText("zh", "arcadeWashMarks")).includes("夾")) errors.push("wash marks");
+  for (const key of ["arcadeWashRule", "arcadeWashClose", "arcadeWashGel", "arcadeWashScrub", "arcadeWashSplash", "arcadeWashLeft", "arcadeWashClean", "arcadeWashPercent"]) {
+    const line = uiText("ja", key);
+    if (!POLITE.test(line) || line.includes("ません")) errors.push(`arcade ja ${key} is not polite`);
+  }
+  if (typeof document !== "undefined") {
+    const host = document.createElement("div");
+    const game = createWash(host, { play() {}, toast() {}, reduced: true, onFinish() {} });
+    game.start();
+    const stage = host.querySelector(".arcade-wash");
+    if (!stage || !stage.classList.contains("is-reduced")) errors.push("wash reduced stage");
+    const drawn = host.querySelectorAll(".arcade-wash-dot");
+    if (drawn.length !== 30) errors.push(`wash dom dots ${drawn.length}`);
+    for (const dot of drawn) {
+      if (dot.tagName.toLowerCase() !== "circle") errors.push("wash dot shape");
+    }
+    if (host.querySelector(".arcade-wash-eye")) errors.push("wash has a face");
+    const boxes = host.querySelectorAll(".arcade-wash-zone");
+    if (boxes.length !== 7) errors.push(`wash dom zones ${boxes.length}`);
+    for (const box of boxes) {
+      const width = Number(box.getAttribute("width"));
+      const height = Number(box.getAttribute("height"));
+      if (width < 40 || height < 40) errors.push(`wash hit ${width}x${height}`);
+    }
+    if (host.querySelector(".arcade-wash-ring")) errors.push("wash leftover ring at start");
+    const nodes = host.querySelectorAll("svg, svg *").length;
+    game.stop();
+    if (nodes > 220) errors.push(`wash svg ${nodes}`);
   }
   return errors;
 }
