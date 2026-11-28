@@ -47,6 +47,29 @@ export function accepts(row, tool) {
   return false;
 }
 
+export function pickOffer(row, rand = Math.random) {
+  if (!row) return [];
+  const yes = BELT.filter((item) => accepts(row, item.id));
+  const no = BELT.filter((item) => !accepts(row, item.id));
+  if (!yes.length || no.length < 2) return [];
+  const roll = (n = 1) => {
+    const value = Math.min(0.999999, Math.max(0, Number(rand()) || 0));
+    return Math.min(n, Math.floor(value * (n + 1)));
+  };
+  const good = yes[roll(yes.length - 1)];
+  const pool = no.slice();
+  const bad = [];
+  while (bad.length < 2 && pool.length) bad.push(pool.splice(roll(pool.length - 1), 1)[0]);
+  const offer = [good, bad[0], bad[1]];
+  for (let i = offer.length - 1; i > 0; i -= 1) {
+    const j = roll(i);
+    const swap = offer[i];
+    offer[i] = offer[j];
+    offer[j] = swap;
+  }
+  return offer;
+}
+
 export function isBest(row, tool) {
   if (!accepts(row, tool)) return false;
   if (tool === row.best) return true;

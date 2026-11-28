@@ -145,6 +145,40 @@ export function scoreGain({ kind, scrubbed, combo }) {
   return gain;
 }
 
+export function tipCaps(ids, id, need = 3) {
+  const next = [];
+  const seen = new Set();
+  for (const item of ids || []) {
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    next.push(item);
+  }
+  if (id && !seen.has(id)) next.push(id);
+  const goal = Math.max(1, Math.floor(Number(need) || 3));
+  return { ids: next, done: next.length >= goal };
+}
+
+export function scrubTrack(track, x, y, now) {
+  const state = {
+    x: Number(track?.x) || 0,
+    y: Number(track?.y) || 0,
+    angle: track?.angle == null || !Number.isFinite(Number(track.angle)) ? null : Number(track.angle),
+    reversals: Array.isArray(track?.reversals) ? track.reversals.slice() : [],
+  };
+  const dx = x - state.x;
+  const dy = y - state.y;
+  if (Math.hypot(dx, dy) < 24) return { ...state, done: state.reversals.length >= 3 };
+  const angle = Math.atan2(dy, dx);
+  if (state.angle != null) {
+    let turn = Math.abs(angle - state.angle);
+    if (turn > Math.PI) turn = Math.PI * 2 - turn;
+    if (turn > Math.PI * 0.55) state.reversals.push(now);
+  }
+  const stamp = Number(now) || 0;
+  const reversals = state.reversals.filter((item) => stamp - item <= 1200);
+  return { x, y, angle, reversals, done: reversals.length >= 3 };
+}
+
 export function makeRound(index, rand = Math.random, opts = {}) {
   const layout = LAYOUTS[index % LAYOUTS.length];
   const pots = layout.map((item) => ({
@@ -413,21 +447,17 @@ export function createWater(host, hooks) {
   }
 
   function noteScrub(state, event) {
-    const dx = event.clientX - state.ax;
-    const dy = event.clientY - state.ay;
-    if (Math.hypot(dx, dy) < 24) return;
-    const angle = Math.atan2(dy, dx);
-    if (state.angle != null) {
-      let turn = Math.abs(angle - state.angle);
-      if (turn > Math.PI) turn = Math.PI * 2 - turn;
-      if (turn > Math.PI * 0.55) state.reversals.push(event.timeStamp || performance.now());
-    }
-    state.angle = angle;
-    state.ax = event.clientX;
-    state.ay = event.clientY;
-    const now = event.timeStamp || performance.now();
-    state.reversals = state.reversals.filter((stamp) => now - stamp <= 1200);
-    if (state.reversals.length >= 3) scrub(find(state.id), performance.now());
+    const next = scrubTrack(
+      { x: state.ax, y: state.ay, angle: state.angle, reversals: state.reversals },
+      event.clientX,
+      event.clientY,
+      event.timeStamp || performance.now(),
+    );
+    state.ax = next.x;
+    state.ay = next.y;
+    state.angle = next.angle;
+    state.reversals = next.reversals;
+    if (next.done) scrub(find(state.id), performance.now());
   }
 
   function onKeyDown(event) {

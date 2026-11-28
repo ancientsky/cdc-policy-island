@@ -2,7 +2,7 @@ import { DATA_AS_OF, backstageIds, dayNote, dayNotes, hourCovers, importRoutes, 
 import { applyLocale, getLang, introSteps, t, themeFromMinutes } from "./i18n.js";
 import { MISSIONS } from "./missions.js";
 import { load as loadPassport, markEgg, markFlow as stampFlow, markItem as stampItem, markMission, reset as resetPassport, save as savePassport, stampIsland } from "./passport.js";
-import { bestOf, clearArcade, createArcade, record, starSum } from "./arcade.js";
+import { bestOf, clearArcade, createArcade, record, rushReady, starSum } from "./arcade.js";
 import { BELT, SHIFT_QUIZ, SHIFT_SHIELDS, starsFor as shiftStars } from "./arcade/shift.js";
 import { cardDate, clearPostcard, drawPostcard, holdToSave, loadPostcard, savePostcard } from "./postcard.js";
 import { clearSeason, isoDate, loadSeason, parseDay, pipiHome, saveSeason, seasonBoard, seasonById, seasonDone, seasonNoteKey, yearKey } from "./season.js";
@@ -199,7 +199,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const hud = document.querySelector(".hud");
   const passportHud = document.createElement("div");
   passportHud.className = "passport-hud";
-  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span>`;
+  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span>`;
   hud.append(passportHud);
   const postcard = document.createElement("section");
   postcard.id = "postcard";
@@ -441,6 +441,11 @@ export function mount({ scene, islands, flows, setPaused }) {
     if (total) total.textContent = t("stickerTotal", { n: got.length });
     const starReadout = document.getElementById("arcade-stars");
     if (starReadout) starReadout.textContent = t("arcadeStars", { n: starSum() });
+    const rushBtn = document.getElementById("rush-go");
+    if (rushBtn) {
+      rushBtn.textContent = t("arcadeRushGo");
+      rushBtn.hidden = !rushReady();
+    }
     if (chip) {
       chip.textContent = `★${got.length}`;
       chip.setAttribute("aria-label", t("stickerTotal", { n: got.length }));
@@ -2491,6 +2496,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       if (state.selected) renderSheet(false);
     },
   });
+  document.getElementById("rush-go")?.addEventListener("click", () => arcade.open("rush"));
   sheet.addEventListener("click", (event) => {
     if (event.target.closest("[data-close]")) {
       if (state.person) closePerson();

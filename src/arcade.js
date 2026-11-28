@@ -11,7 +11,9 @@ import {
   dayLength,
   makeRound,
   releaseDue,
+  scrubTrack,
   starsFor,
+  tipCaps,
 } from "./arcade/water.js";
 import {
   SNEEZE,
@@ -33,6 +35,7 @@ import {
   createRx,
   dealRound,
   scoreFor as rxScore,
+  judgeCard,
   starsFor as rxStars,
   swipeCall,
 } from "./arcade/rx.js";
@@ -78,10 +81,29 @@ import {
   applyAnswer,
   applyBreach,
   freshShift,
+  pickOffer,
   quizOrder,
   scoreGain,
   starsFor as shiftStars,
 } from "./arcade/shift.js";
+import {
+  RUSH,
+  RUSH_KEYS,
+  RUSH_POLITE,
+  createRush,
+  edgeIndex,
+  gateOpen,
+  isBoss,
+  nextMicro,
+  playMs,
+  rankFor,
+  rubBurst,
+  speedFor as rushSpeed,
+  starsFor as rushStars,
+  unlockedIds,
+  verbMs,
+  windowFor,
+} from "./arcade/rush.js";
 
 const KEY = "cdc-island-arcade-v1";
 const CHALLENGES = [WATER, SNEEZE, RX, DOTS, WASH];
@@ -95,7 +117,7 @@ export function cleanLatency(value) {
 }
 
 function empty() {
-  return { v: 1, best: {}, plays: {}, ext: {}, latency: null };
+  return { v: 1, best: {}, plays: {}, ext: {}, latency: null, micro: {} };
 }
 
 function cleanBest(value) {
@@ -138,6 +160,17 @@ function cleanExt(value) {
   return out;
 }
 
+function cleanMicro(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const rank = Number(raw);
+    if (!key || (rank !== 1 && rank !== 2)) continue;
+    out[key] = rank;
+  }
+  return out;
+}
+
 export function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || "null");
@@ -148,6 +181,7 @@ export function load() {
       plays: cleanPlays(raw.plays),
       ext: cleanExt(raw.ext),
       latency: cleanLatency(raw.latency),
+      micro: cleanMicro(raw.micro),
     };
   } catch {
     return empty();
@@ -185,6 +219,21 @@ export function record(id, score, stars) {
   return { firstStar, best: book.best[id] || { score: safeScore, stars: safeStars, at: 0 } };
 }
 
+export function stampMicro(id, speed) {
+  if (!id) return 0;
+  const book = load();
+  const prev = book.micro[id] === 2 ? 2 : book.micro[id] === 1 ? 1 : 0;
+  const got = Number(speed) >= 2 ? 2 : 1;
+  const next = Math.max(prev, got);
+  if (next) book.micro[id] = next;
+  save(book);
+  return next;
+}
+
+export function rushReady(book = load()) {
+  return gateOpen(book);
+}
+
 export function bestOf(id) {
   return load().best[id] || null;
 }
@@ -216,7 +265,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-labelledby", "arcade-title");
-  root.innerHTML = `<button type="button" class="arcade-x" data-arcade="back"></button><div class="arcade-stage"><div class="arcade-panel" data-panel="cover"><h2 id="arcade-title"></h2><p class="arcade-rule"></p><ul class="arcade-gestures"></ul><p class="arcade-note" data-saucer hidden></p><button type="button" class="btn btn--solid" data-arcade="start"></button></div><div class="arcade-panel" data-panel="count" hidden><b class="arcade-count">3</b></div><div class="arcade-panel" data-panel="play" hidden><div class="arcade-board"></div><p class="arcade-toast" role="status"></p></div><div class="arcade-panel" data-panel="pause" hidden><button type="button" class="btn btn--solid" data-arcade="resume"></button></div><div class="arcade-panel" data-panel="result" hidden><p class="arcade-result-stars"></p><p class="arcade-best"></p><p class="arcade-detail" hidden></p><div class="sheet-say"><div class="guide-face"></div><p class="arcade-close-line"></p></div><button type="button" class="btn btn--solid" data-arcade="again"></button><button type="button" class="btn" data-arcade="back"></button></div></div>`;
+  root.innerHTML = `<button type="button" class="arcade-x" data-arcade="back"></button><div class="arcade-stage"><div class="arcade-panel" data-panel="cover"><h2 id="arcade-title"></h2><p class="arcade-rule"></p><ul class="arcade-gestures"></ul><p class="arcade-note" data-saucer hidden></p><button type="button" class="btn btn--solid" data-arcade="start"></button></div><div class="arcade-panel" data-panel="count" hidden><b class="arcade-count">3</b></div><div class="arcade-panel" data-panel="play" hidden><div class="arcade-board"></div><p class="arcade-toast" role="status"></p></div><div class="arcade-panel" data-panel="pause" hidden><button type="button" class="btn btn--solid" data-arcade="resume"></button></div><div class="arcade-panel" data-panel="result" hidden><p class="arcade-result-stars"></p><p class="arcade-best"></p><div class="arcade-album" hidden></div><p class="arcade-detail" hidden></p><div class="sheet-say"><div class="guide-face"></div><p class="arcade-close-line"></p></div><button type="button" class="btn btn--solid" data-arcade="again"></button><button type="button" class="btn" data-arcade="back"></button></div></div>`;
   document.body.append(root);
 
   const board = root.querySelector(".arcade-board");
@@ -248,6 +297,12 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     saveLatency(ms) {
       return setLatency(ms);
     },
+    book() {
+      return load();
+    },
+    stamp(id, speed) {
+      return stampMicro(id, speed);
+    },
     toast(key) {
       const node = root.querySelector(".arcade-toast");
       if (!node) return;
@@ -265,6 +320,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
   const rx = createRx(board, hooks);
   const dots = createDots(board, hooks);
   const wash = createWash(board, hooks);
+  const rush = createRush(board, hooks);
   let active = water;
   let activeMeta = WATER;
 
@@ -273,6 +329,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     if (id === "rx") return { meta: RX, game: rx };
     if (id === "dots") return { meta: DOTS, game: dots };
     if (id === "wash") return { meta: WASH, game: wash };
+    if (id === "rush") return { meta: RUSH, game: rush };
     return { meta: WATER, game: water };
   }
 
@@ -282,6 +339,7 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
     rx.stop();
     dots.stop();
     wash.stop();
+    rush.stop();
   }
 
   function show(name) {
@@ -385,6 +443,16 @@ export function createArcade({ setPaused, onReward, onClose, saucer }) {
       const text = info.detail || "";
       detail.hidden = !text;
       detail.textContent = text;
+    }
+    const album = root.querySelector(".arcade-album");
+    if (album) {
+      const cells = Array.isArray(info.album) ? info.album : [];
+      album.hidden = cells.length === 0;
+      album.innerHTML = cells.map((cell) => {
+        const rank = cell.rank === 2 ? "is-gold" : cell.rank === 1 ? "is-lit" : "";
+        const label = t(cell.markKey || "");
+        return `<span class="arcade-album-cell ${rank}" role="listitem">${esc(label)}</span>`;
+      }).join("");
     }
     root.querySelector(".arcade-close-line").textContent = t(activeMeta.closeKey);
     if (info.stars >= 1) play("star");
@@ -801,6 +869,132 @@ export function selfTest() {
     const nodes = host.querySelectorAll("svg, svg *").length;
     game.stop();
     if (nodes > 220) errors.push(`wash svg ${nodes}`);
+  }
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  if (rushSpeed(0, false) !== 1 || rushSpeed(80, true) !== 1) errors.push("rush speed ends");
+  if (!near(rushSpeed(4, false), 1.15)) errors.push("rush speed step");
+  if (!(rushSpeed(20, false) >= 2) || rushSpeed(19, false) >= 2) errors.push("rush gold speed");
+  if (rushSpeed(80, false) !== 2.5) errors.push("rush speed cap");
+  if (windowFor(100, 4, false) !== 250 || windowFor(100, 4, true) !== 100) errors.push("rush window floor");
+  if (windowFor(1000, 2, false) !== 500) errors.push("rush window scale");
+  if (playMs(0, false, false) !== 5000 || playMs(0, false, true) !== 8000) errors.push("rush play ms");
+  if (playMs(0, true, true) !== 7000 || playMs(8, true, false) !== 7000) errors.push("rush reduced ms");
+  if (!near(playMs(4, false, false), 5000 / 1.15)) errors.push("rush play speed");
+  if (verbMs(0, true) !== 0 || verbMs(0, false) !== 800) errors.push("rush verb");
+  if (!near(verbMs(4, false), 800 / 1.15)) errors.push("rush verb speed");
+  if (!isBoss(11) || !isBoss(23) || isBoss(10) || isBoss(0)) errors.push("rush boss");
+  if (edgeIndex(0) !== 0 || edgeIndex(4) !== 1 || edgeIndex(8) !== 2 || edgeIndex(12) !== 0) errors.push("rush edge");
+  if (rushStars(3) !== 0 || rushStars(4) !== 1 || rushStars(8) !== 2 || rushStars(12) !== 3) errors.push("rush stars");
+  if (rankFor(0, 1) !== 1 || rankFor(1, 2) !== 2 || rankFor(2, 1) !== 2) errors.push("rush rank");
+  if (rubBurst(2000, 2.5, false) !== 5) errors.push("rush rub burst");
+  if (gateOpen({ best: { water: { stars: 1 }, sneeze: { stars: 1 }, shift: { stars: 3 } } })) errors.push("rush gate shift");
+  if (!gateOpen({ best: { water: { stars: 1 }, sneeze: { stars: 1 }, wash: { stars: 1 } } })) errors.push("rush gate open");
+  const rushEarly = unlockedIds(1, { best: { water: { stars: 1 }, shift: { stars: 1 } } });
+  if (rushEarly.includes("sleeves") || rushEarly.includes("jump") || !rushEarly.includes("pick") || !rushEarly.includes("tip")) errors.push("rush early pool");
+  const rushLate = unlockedIds(5, { best: { water: { stars: 1 } } });
+  if (!rushLate.includes("sleeves") || !rushLate.includes("jump") || rushLate.includes("pick")) errors.push("rush late pool");
+  let rushPrev = "";
+  for (let i = 0; i < 30; i += 1) {
+    const rushId = nextMicro(rushPrev, i < 4 ? 0 : 6, { best: { water: { stars: 1 }, sneeze: { stars: 1 }, rx: { stars: 1 }, dots: { stars: 1 }, wash: { stars: 1 }, shift: { stars: 1 } } }, () => (i % 7) / 7);
+    if (rushId === rushPrev) errors.push("rush repeat");
+    if (i < 4 && (rushId === "sleeves" || rushId === "jump")) errors.push("rush early extra");
+    rushPrev = rushId;
+  }
+  const rushCaps = tipCaps(["a", "a"], "b");
+  if (rushCaps.done || rushCaps.ids.length !== 2) errors.push("rush caps");
+  if (!tipCaps(["a", "b"], "c").done) errors.push("rush caps done");
+  let rushScrub = { x: 0, y: 0, angle: null, reversals: [] };
+  rushScrub = scrubTrack(rushScrub, 40, 0, 1000);
+  rushScrub = scrubTrack(rushScrub, -40, 0, 1100);
+  rushScrub = scrubTrack(rushScrub, 40, 0, 1200);
+  if (rushScrub.done) errors.push("rush scrub early");
+  rushScrub = scrubTrack(rushScrub, -40, 0, 1300);
+  if (!rushScrub.done) errors.push("rush scrub done");
+  const rushNo = CARDS.find((card) => !card.ok);
+  const rushYes = CARDS.find((card) => card.ok);
+  if (!judgeCard(rushNo, false) || judgeCard(rushNo, true) || !judgeCard(rushYes, true)) errors.push("rush card");
+  const rushOffer = pickOffer(ROSTER.find((row) => row.key === "flu"), () => 0);
+  if (rushOffer.length !== 3 || rushOffer.filter((tool) => accepts(ROSTER.find((row) => row.key === "flu"), tool.id)).length !== 1) errors.push("rush offer");
+  if (CHALLENGES.some((item) => item.id === "rush")) errors.push("rush joined challenges");
+  if (missionExtension("rush") !== "") errors.push("rush extends a mission");
+  for (const key of RUSH_KEYS) {
+    for (const code of ["zh", "en", "ja"]) {
+      if (!uiText(code, key)) errors.push(`rush missing ${code} ${key}`);
+    }
+  }
+  for (const key of RUSH_POLITE) {
+    const line = uiText("ja", key);
+    if (!POLITE.test(line) || line.includes("ません")) errors.push(`arcade ja ${key} is not polite`);
+  }
+  if (!String(uiText("zh", "arcadeRushSleeve")).includes("恙蟎") || !String(uiText("zh", "arcadeRushSleeve")).includes("長袖")) errors.push("rush sleeve copy");
+  if (!String(uiText("zh", "arcadeRushJump")).includes("傷口") || !String(uiText("zh", "arcadeRushJump")).includes("泥水")) errors.push("rush jump copy");
+  if (!String(uiText("zh", "arcadeRushBoss")).includes("週末")) errors.push("rush boss copy");
+  const rushKey = "cdc-island-arcade-v1";
+  let rushHad = false;
+  let rushPrevSave = null;
+  let rushStoreReady = false;
+  try {
+    rushPrevSave = localStorage.getItem(rushKey);
+    rushHad = rushPrevSave != null;
+    rushStoreReady = true;
+    localStorage.setItem(rushKey, JSON.stringify({
+      v: 1,
+      best: { water: { score: 3, stars: 1, at: 1 } },
+      plays: {},
+      ext: {},
+      latency: null,
+      micro: { tip: 1, nope: 9, scrub: 2 },
+    }));
+    const rushLoaded = load();
+    if (rushLoaded.micro.tip !== 1 || rushLoaded.micro.scrub !== 2 || rushLoaded.micro.nope) errors.push("rush micro clean");
+    if (stampMicro("tip", 2.1) !== 2 || stampMicro("scrub", 1) !== 2) errors.push("rush stamp");
+    record("rush", 4, 1);
+    const rushAfter = load();
+    if (rushAfter.micro.tip !== 2 || rushAfter.micro.scrub !== 2) errors.push("rush record dropped micro");
+    if (!rushAfter.best.rush || rushAfter.best.rush.stars !== 1 || rushAfter.best.rush.score !== 4) errors.push("rush best");
+    record("rush", 2, 0);
+    const rushStay = load();
+    if (rushStay.best.rush.stars !== 1 || rushStay.best.rush.score !== 4) errors.push("rush best stay");
+    record("rush", 9, 2);
+    const rushUp = load();
+    if (rushUp.best.rush.stars !== 2 || rushUp.best.rush.score !== 9) errors.push("rush best rose");
+  } catch (error) {
+    errors.push(`rush storage ${error}`);
+  } finally {
+    if (rushStoreReady) {
+      try {
+        if (!rushHad) localStorage.removeItem(rushKey);
+        else localStorage.setItem(rushKey, rushPrevSave);
+      } catch {
+        /* private mode */
+      }
+    }
+  }
+  if (typeof document !== "undefined") {
+    const rushHost = document.createElement("div");
+    const rushGame = createRush(rushHost, {
+      play() {},
+      toast() {},
+      reduced: true,
+      audioLive: () => false,
+      book: () => ({ best: { water: { stars: 1 }, sneeze: { stars: 1 }, rx: { stars: 1 } }, micro: {} }),
+      stamp() {},
+      onFinish() {},
+    });
+    rushGame.start();
+    const rushStage = rushHost.querySelector(".arcade-rush");
+    if (!rushStage || !rushStage.classList.contains("is-reduced")) errors.push("rush reduced stage");
+    if (rushStage?.classList.contains("is-flash")) errors.push("rush reduced flash");
+    if ([...rushStage?.classList || []].some((name) => name.startsWith("is-edge"))) errors.push("rush reduced edge");
+    if (rushStage?.dataset.ms !== "7000") errors.push(`rush reduced ms ${rushStage?.dataset.ms}`);
+    if (rushStage?.dataset.phase !== "play") errors.push("rush reduced phase");
+    const rushVerb = rushHost.querySelector(".arcade-rush-verb");
+    if (!rushVerb) errors.push("rush verb missing");
+    const rushNodes = rushHost.querySelectorAll("*").length;
+    if (rushHost.querySelector(".arcade-rush-eye")) errors.push("rush has a face");
+    rushGame.stop();
+    if (rushHost.childElementCount !== 0) errors.push("rush stop leftover");
+    if (rushNodes > 120) errors.push(`rush nodes ${rushNodes}`);
   }
   return errors;
 }

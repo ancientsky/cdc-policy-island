@@ -84,6 +84,11 @@ export function swipeCall(dx, dt) {
   return distance > 0 ? "right" : distance < 0 ? "left" : "";
 }
 
+export function judgeCard(card, saidYes) {
+  if (!card || typeof saidYes !== "boolean") return false;
+  return card.ok === saidYes;
+}
+
 function el(name, attrs, parent) {
   const node = document.createElementNS(SVG, name);
   for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, String(value));
@@ -250,7 +255,7 @@ export function createRx(host, hooks) {
     if (phase !== "play" || !queue.length) return;
     const card = queue[0];
     const left = Math.max(0, limit - (stamp() - clock));
-    const hit = !timedOut && card.ok === saidYes;
+    const hit = !timedOut && judgeCard(card, saidYes);
     clearDrag();
     if (hit) {
       right += 1;
