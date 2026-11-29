@@ -9,6 +9,7 @@ import { clearSeason, isoDate, loadSeason, parseDay, pipiHome, saveSeason, seaso
 import { allOpen, CELLS, GROUPS, clearDex, emptyDex, hasFresh, isGold, loadDex, markLooked, noteBeat, noteEgg, noteStrike, readyGroups, saveDex } from "./dex.js";
 import { isOn, play as playSfx, toggle as toggleSound } from "./sfx.js";
 import { acceptHome, clearHome, doneCount, FLAG_AT, holdDone, HOLD_MS, HOME_TASKS, homeCardHtml, homeIslandSvg, loadHome, signHome } from "./home.js";
+import { clearQuiz, drawRound, explainText, hintText, loadQuiz, pickMatches, quizSeals, recordRound, ROUND_SIZE, saidText, saveQuiz } from "./quiz.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
 const SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 9.2l5 5.6M21 9.2l-5 5.6"/></svg>`;
@@ -200,7 +201,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const hud = document.querySelector(".hud");
   const passportHud = document.createElement("div");
   passportHud.className = "passport-hud";
-  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span><section class="home-isle" id="home-isle"><button type="button" class="btn" id="home-toggle" aria-controls="home-stage" aria-expanded="true"></button><div class="home-stage" id="home-stage"></div></section>`;
+  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><button type="button" class="btn" id="grown-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span><section class="home-isle" id="home-isle"><button type="button" class="btn" id="home-toggle" aria-controls="home-stage" aria-expanded="true"></button><div class="home-stage" id="home-stage"></div></section>`;
   hud.append(passportHud);
   const postcard = document.createElement("section");
   postcard.id = "postcard";
@@ -219,6 +220,18 @@ export function mount({ scene, islands, flows, setPaused }) {
   let homeSigning = "";
   let homeFresh = "";
   let homeOpen = null;
+  let grownCard = loadQuiz();
+  let grownRound = [];
+  let grownStep = 0;
+  let grownPhase = "ask";
+  let grownPick = null;
+  let grownCorrect = 0;
+  let grownLarge = false;
+  let grownOpen = false;
+  const grownRoot = document.createElement("div");
+  grownRoot.id = "grown-quiz";
+  grownRoot.hidden = true;
+  document.body.append(grownRoot);
   let holdFrame = 0;
   let holdLive = false;
   let holdButton = null;
@@ -391,6 +404,153 @@ export function mount({ scene, islands, flows, setPaused }) {
     holdFrame = requestAnimationFrame(step);
   }
 
+  function grownQuestion() {
+    return grownRound[grownStep] || null;
+  }
+
+  function grownPickValue(question, raw) {
+    if (question.kind === "tf") return raw === "true";
+    if (question.kind === "pick") return Number(raw);
+    return raw;
+  }
+
+  function paintGrownButton() {
+    const button = document.getElementById("grown-go");
+    if (!button) return;
+    button.textContent = t("quizGo");
+    button.hidden = Object.keys(book.islands).length < 3;
+  }
+
+  function closeGrownQuiz() {
+    grownOpen = false;
+    grownRoot.hidden = true;
+    grownRoot.innerHTML = "";
+    scene.setOrbitHold?.(false);
+    scene.setFlightCut?.(false);
+  }
+
+  function openGrownQuiz() {
+    grownRound = drawRound(Object.keys(book.islands), grownCard);
+    if (grownRound.length < ROUND_SIZE) return;
+    grownStep = 0;
+    grownPhase = "ask";
+    grownPick = null;
+    grownCorrect = 0;
+    grownAimed = "";
+    grownOpen = true;
+    scene.setOrbitHold?.(true);
+    scene.setFlightCut?.(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    paintGrownQuiz();
+  }
+
+  let grownAimed = "";
+
+  function paintGrownQuiz() {
+    if (!grownOpen) {
+      grownRoot.hidden = true;
+      return;
+    }
+    grownRoot.hidden = false;
+    grownRoot.classList.toggle("is-large", grownLarge);
+    const locale = getLang();
+    if (grownPhase === "result") {
+      const seals = quizSeals(grownCard);
+      const marks = [
+        seals.asker ? `<span class="grown-seal">${esc(t("quizAsker"))}</span>` : "",
+        seals.parent ? `<span class="grown-seal">${esc(t("quizParent"))}</span>` : "",
+      ].join("");
+      grownRoot.dataset.kind = "result";
+      grownRoot.dataset.answer = "";
+      grownRoot.innerHTML = `<section class="grown-adult"><p>${esc(t("quizScore", { n: grownCorrect }))}</p><p>${esc(t("quizStumped", { n: ROUND_SIZE - grownCorrect }))}</p><p class="grown-seals">${marks}</p><div class="grown-actions"><button type="button" class="btn" data-grown="big">${esc(t("quizBig"))}</button><button type="button" class="btn btn--solid" data-grown="again">${esc(t("quizAgain"))}</button><button type="button" class="btn" data-grown="close">${esc(t("quizClose"))}</button></div></section>`;
+      return;
+    }
+    const question = grownQuestion();
+    if (!question) return;
+    const hint = hintText(question, locale);
+    grownRoot.dataset.kind = grownPhase === "ask" ? question.kind : "talk";
+    grownRoot.dataset.answer = String(question.answer);
+    grownRoot.dataset.island = question.island;
+    const big = `<button type="button" class="btn" data-grown="big">${esc(t("quizBig"))}</button><button type="button" class="btn" data-grown="close">${esc(t("quizClose"))}</button>`;
+    let adult = "";
+    if (grownPhase === "ask" && question.kind === "tf") {
+      const said = saidText(question, locale);
+      const ask = question.answer === true ? t("quizAskTrue") : t("quizAskHere");
+      adult = `<p class="grown-said">${esc(said)}</p><p>${esc(ask)}</p><div class="grown-actions"><button type="button" class="btn btn--solid" data-grown-pick="true">${esc(t("quizYes"))}</button><button type="button" class="btn" data-grown-pick="false">${esc(t("quizNo"))}</button></div>`;
+    } else if (grownPhase === "ask" && question.kind === "pick") {
+      const choices = saidText(question, locale);
+      adult = `<p>${esc(t("quizAskPick"))}</p><div class="grown-actions"><button type="button" class="btn" data-grown-pick="0">${esc(choices[0])}</button><button type="button" class="btn" data-grown-pick="1">${esc(choices[1])}</button></div>`;
+    } else if (grownPhase === "ask") {
+      adult = `<p>${esc(t("quizAskFind"))}</p>`;
+    } else if (grownPhase === "judge") {
+      adult = `<p>${esc(t("quizHand"))}</p><div class="grown-actions"><button type="button" class="btn btn--solid" data-grown-judge="yes">${esc(t("quizJudgeYes"))}</button><button type="button" class="btn" data-grown-judge="no">${esc(t("quizJudgeNo"))}</button></div>`;
+    } else {
+      adult = `<p>${esc(t("quizTeacher"))}</p><p class="grown-said">${esc(explainText(question, locale))}</p><div class="grown-actions"><button type="button" class="btn btn--solid" data-grown="next">${esc(t("quizNext"))}</button></div>`;
+    }
+    grownRoot.innerHTML = `<section class="grown-child"><strong>${esc(t("quizHand"))}</strong><p>${esc(hint)}</p><div class="grown-actions">${big}</div></section><section class="grown-adult">${adult}</section>`;
+    if (question.kind === "find" && grownPhase === "ask" && grownAimed !== question.id) {
+      grownAimed = question.id;
+      selectIsland(question.island);
+    }
+  }
+
+  function noteGrownFind(itemId) {
+    const question = grownQuestion();
+    if (!grownOpen || grownPhase !== "ask" || question?.kind !== "find") return;
+    grownPick = itemId;
+    grownPhase = "judge";
+    paintGrownQuiz();
+  }
+
+  function onGrownClick(event) {
+    const big = event.target.closest("[data-grown='big']");
+    if (big) {
+      grownLarge = !grownLarge;
+      paintGrownQuiz();
+      return true;
+    }
+    if (event.target.closest("[data-grown='close']")) {
+      closeGrownQuiz();
+      return true;
+    }
+    if (event.target.closest("[data-grown='again']")) {
+      openGrownQuiz();
+      return true;
+    }
+    const pick = event.target.closest("[data-grown-pick]");
+    const question = grownQuestion();
+    if (pick && question && grownPhase === "ask") {
+      grownPick = grownPickValue(question, pick.dataset.grownPick);
+      grownPhase = "judge";
+      paintGrownQuiz();
+      return true;
+    }
+    const judge = event.target.closest("[data-grown-judge]");
+    if (judge && question && grownPhase === "judge") {
+      const adultRight = pickMatches(question, grownPick);
+      const childSaysRight = judge.dataset.grownJudge === "yes";
+      if (childSaysRight !== adultRight) return true;
+      if (adultRight) grownCorrect += 1;
+      grownPhase = "explain";
+      paintGrownQuiz();
+      return true;
+    }
+    if (event.target.closest("[data-grown='next']") && grownPhase === "explain") {
+      grownStep += 1;
+      grownPick = null;
+      if (grownStep >= grownRound.length) {
+        grownCard = recordRound(grownCard, grownCorrect, grownRound.map((item) => item.id));
+        saveQuiz(grownCard);
+        grownPhase = "result";
+        paintPassport(false);
+      } else {
+        grownPhase = "ask";
+      }
+      paintGrownQuiz();
+      return true;
+    }
+    return false;
+  }
+
   function homeExpanded() {
     if (homeOpen !== null) return homeOpen;
     const peek = window.matchMedia("(max-width: 980px) and (orientation: portrait)").matches
@@ -531,6 +691,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       rushBtn.textContent = t("arcadeRushGo");
       rushBtn.hidden = !rushReady();
     }
+    paintGrownButton();
     if (chip) {
       chip.textContent = `★${got.length}`;
       chip.setAttribute("aria-label", t("stickerTotal", { n: got.length }));
@@ -2271,6 +2432,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     cancelStamp();
     state.selected = { type: "item", islandId, itemId };
     scene.focusIslands([islandId]);
+    noteGrownFind(itemId);
     scene.setHotItem(itemId);
     writeHash();
     if (stampItem(book, itemId)) paintPassport(false);
@@ -2590,6 +2752,8 @@ export function mount({ scene, islands, flows, setPaused }) {
     },
   });
   document.getElementById("rush-go")?.addEventListener("click", () => arcade.open("rush"));
+  document.getElementById("grown-go")?.addEventListener("click", () => openGrownQuiz());
+  grownRoot.addEventListener("click", (event) => { onGrownClick(event); });
   sheet.addEventListener("click", (event) => {
     if (event.target.closest("[data-close]")) {
       if (state.person) closePerson();
@@ -2859,6 +3023,8 @@ export function mount({ scene, islands, flows, setPaused }) {
     clearSeason();
     seasonCard = { v: 1, seen: {}, stickers: {} };
     clearDex();
+    grownCard = clearQuiz();
+    closeGrownQuiz();
     dexCard = emptyDex();
     dexShown = "";
     closeDex();
@@ -2909,6 +3075,10 @@ export function mount({ scene, islands, flows, setPaused }) {
       paintSound();
     } else if (event.key === "Escape") {
       if (arcade.isOpen()) return;
+      if (grownOpen) {
+        closeGrownQuiz();
+        return;
+      }
       if (!dex.hidden) {
         closeDex();
         return;
@@ -2944,6 +3114,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     renderSheet();
     renderGerm();
     refreshModal();
+    paintGrownQuiz();
   });
 
   function visibleBox(el) {

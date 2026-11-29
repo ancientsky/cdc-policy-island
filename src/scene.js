@@ -1296,6 +1296,8 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
   let showAllFlows = false;
   let namesOn = true;
   let frozen = false;
+  let orbitHold = false;
+  let flightCut = false;
   let bird = false;
   let hoverId = null;
   // Tick only when the pointer comes onto an island from empty space.
@@ -2290,6 +2292,19 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
 
   function beginFlight(to, opts) {
     ride = null;
+    if (flightCut) {
+      cam.theta = to.theta;
+      cam.phi = to.phi;
+      cam.radius = to.radius;
+      cam.target.copy(to.target);
+      goal.theta = to.theta;
+      goal.radius = to.radius;
+      userPhi = to.phi;
+      goalTarget.copy(to.target);
+      flight = null;
+      placeCamera();
+      return;
+    }
     flight = {
       t0: performance.now(),
       dur: opts.duration,
@@ -3681,7 +3696,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     stepVoyage();
     const idleFor = (performance.now() - lastInput) / 1000;
     const orbitQuiet = pointers.size === 0 && selected.size === 0 && personFocus < 0 && !flight && !coasting && !ride;
-    if (!reduced && !frozen && !shiftState && orbitQuiet && idleFor >= 6) goal.theta += step * 0.025;
+    if (!reduced && !frozen && !shiftState && !orbitHold && orbitQuiet && idleFor >= 6) goal.theta += step * 0.025;
     if (!frozen) {
       stepThreats(step);
       stepPipi(step);
@@ -6478,6 +6493,11 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     playIntro,
     setShowAllFlows(value) { showAllFlows = value; refresh(); },
     setFreeze(value) { frozen = value; },
+    setOrbitHold(value) {
+      orbitHold = Boolean(value);
+      if (orbitHold) noteInput();
+    },
+    setFlightCut(value) { flightCut = Boolean(value); },
     setBird(value) {
       noteInput();
       bird = value;

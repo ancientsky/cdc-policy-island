@@ -1795,6 +1795,7 @@ html[data-theme="night"] .pin.hot b { background: var(--c-ink, var(--c, var(--te
   }
   .ledger:not(.half):not(.open) .sticker-chip { display: block; }
   .ledger:not(.half):not(.open) .postcard-go,
+  .ledger:not(.half):not(.open) .grown-go,
   .ledger:not(.half):not(.open) .postcard-hint { display: none; }
   .ledger:not(.half):not(.open) .sticker-pack { display: none !important; }
 }
@@ -2726,4 +2727,57 @@ body.is-shift .dial { display: none; }
   html, body, .sheet, .sheet-scroll { overflow: visible !important; height: auto !important; }
   .home-card .home-actions, .home-card .home-actions * { display: none !important; visibility: hidden !important; }
   .home-box { border-color: CanvasText !important; }
+}
+#grown-go {
+  min-width: 44px;
+  min-height: 44px;
+  height: auto;
+  pointer-events: auto;
+}
+#grown-go[hidden] { display: none !important; }
+#grown-quiz {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  color: var(--ink);
+}
+#grown-quiz[hidden] { display: none !important; }
+.grown-child, .grown-adult {
+  pointer-events: auto;
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  max-width: 720px;
+  margin-inline: auto;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 12px;
+  overflow: auto;
+}
+.grown-child {
+  top: 12px;
+  max-height: 32vh;
+  font: 500 var(--fs-sm)/1.4 var(--sans);
+}
+.grown-adult {
+  bottom: 12px;
+  max-height: 58vh;
+  font: 500 var(--fs-md)/1.45 var(--sans);
+}
+.grown-adult h2, .grown-child strong { font-family: var(--serif); }
+#grown-quiz[data-kind="find"] .grown-adult { display: none; }
+#grown-quiz.is-large .grown-child { font-size: calc(var(--fs-sm) * 1.4); }
+#grown-quiz.is-large .grown-adult { font-size: calc(var(--fs-md) * 1.4); }
+#grown-quiz.is-large .grown-said { font-size: calc(var(--fs-lg) * 1.4); }
+.grown-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.grown-actions .btn { min-width: 44px; min-height: 44px; height: auto; }
+.grown-said { font: 700 var(--fs-lg)/1.35 var(--serif); margin: 8px 0; }
+@media (prefers-reduced-motion: reduce) {
+  #grown-quiz, #grown-quiz * { animation: none !important; transition: none !important; }
+}
+@media (max-width: 980px) {
+  .grown-child, .grown-adult { left: 8px; right: 8px; }
 }
