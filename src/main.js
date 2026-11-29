@@ -15,6 +15,7 @@ import { flows, islands, validate } from "./data.js";
 import { assertHexFrame } from "./hex.js";
 import { applyLocale, savedLang, t } from "./i18n.js";
 import { selfTest as arcadeSelfTest } from "./arcade.js";
+import { selfTest as homeSelfTest } from "./home.js";
 import { mount } from "./ui.js";
 
 assertHexFrame();
@@ -167,7 +168,7 @@ document.addEventListener("visibilitychange", () => {
 startLoop();
 
 function writeDiag() {
-  const errors = [...scene.selfTest(), ...arcadeSelfTest()];
+  const errors = [...scene.selfTest(), ...arcadeSelfTest(), ...homeSelfTest()];
   const info = scene.debugState();
   const diag = document.querySelector("#diag");
   if (!diag) return;

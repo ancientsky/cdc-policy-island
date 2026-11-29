@@ -8,6 +8,7 @@ import { cardDate, clearPostcard, drawPostcard, holdToSave, loadPostcard, savePo
 import { clearSeason, isoDate, loadSeason, parseDay, pipiHome, saveSeason, seasonBoard, seasonById, seasonDone, seasonNoteKey, yearKey } from "./season.js";
 import { allOpen, CELLS, GROUPS, clearDex, emptyDex, hasFresh, isGold, loadDex, markLooked, noteBeat, noteEgg, noteStrike, readyGroups, saveDex } from "./dex.js";
 import { isOn, play as playSfx, toggle as toggleSound } from "./sfx.js";
+import { acceptHome, clearHome, doneCount, FLAG_AT, holdDone, HOLD_MS, HOME_TASKS, homeCardHtml, homeIslandSvg, loadHome, signHome } from "./home.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
 const SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 9.2l5 5.6M21 9.2l-5 5.6"/></svg>`;
@@ -199,7 +200,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const hud = document.querySelector(".hud");
   const passportHud = document.createElement("div");
   passportHud.className = "passport-hud";
-  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span>`;
+  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span><section class="home-isle" id="home-isle"><button type="button" class="btn" id="home-toggle" aria-controls="home-stage" aria-expanded="true"></button><div class="home-stage" id="home-stage"></div></section>`;
   hud.append(passportHud);
   const postcard = document.createElement("section");
   postcard.id = "postcard";
@@ -214,6 +215,14 @@ export function mount({ scene, islands, flows, setPaused }) {
   let postcardReturn = null;
   let postcardLang = "";
   let postcardCard = loadPostcard();
+  let homeCard = loadHome();
+  let homeSigning = "";
+  let homeFresh = "";
+  let homeOpen = null;
+  let holdFrame = 0;
+  let holdLive = false;
+  let holdButton = null;
+  let holdLeave = null;
   const seasonDate = parseDay(cardDate(location.search)) || new Date();
   const board = seasonBoard(seasonDate);
   let seasonCard = loadSeason();
@@ -332,7 +341,83 @@ export function mount({ scene, islands, flows, setPaused }) {
     placeStickers();
   }
 
+  function cancelHold() {
+    holdLive = false;
+    if (holdFrame) cancelAnimationFrame(holdFrame);
+    holdFrame = 0;
+    if (holdButton) {
+      if (holdLeave) holdButton.removeEventListener("pointerleave", holdLeave);
+      holdButton.style.setProperty("--hold", "0");
+      const count = holdButton.querySelector(".home-count");
+      if (count) count.textContent = "";
+    }
+    holdButton = null;
+    holdLeave = null;
+  }
+
+  function finishSign(id) {
+    cancelHold();
+    homeCard = signHome(homeCard, id, Date.now());
+    if (!homeCard.tasks[id]?.done) return;
+    homeSigning = "";
+    homeFresh = id;
+    paintPassport(false);
+    if (state.selected) renderSheet();
+  }
+
+  function startHold(button) {
+    cancelHold();
+    holdButton = button;
+    holdLive = true;
+    const reduced = button.classList.contains("is-reduced");
+    const count = button.querySelector(".home-count");
+    const t0 = performance.now();
+    holdLeave = () => { if (holdLive) cancelHold(); };
+    button.addEventListener("pointerleave", holdLeave);
+    const step = (now) => {
+      if (!holdLive || holdButton !== button) return;
+      const elapsed = now - t0;
+      if (reduced) {
+        if (count) count.textContent = elapsed >= 1000 ? "2" : "1";
+      } else {
+        button.style.setProperty("--hold", String(Math.min(1, elapsed / HOLD_MS)));
+      }
+      if (holdDone(elapsed)) {
+        finishSign(button.dataset.homeHold);
+        return;
+      }
+      holdFrame = requestAnimationFrame(step);
+    };
+    holdFrame = requestAnimationFrame(step);
+  }
+
+  function homeExpanded() {
+    if (homeOpen !== null) return homeOpen;
+    const peek = window.matchMedia("(max-width: 980px) and (orientation: portrait)").matches
+      && !ledger.classList.contains("open")
+      && !ledger.classList.contains("half");
+    return !peek;
+  }
+
+  function paintHome() {
+    const toggle = document.getElementById("home-toggle");
+    const stage = document.getElementById("home-stage");
+    if (!toggle || !stage) return;
+    const open = homeExpanded();
+    toggle.textContent = t("homeToggle");
+    toggle.setAttribute("aria-expanded", String(open));
+    stage.hidden = !open;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const doneIds = HOME_TASKS.filter((task) => homeCard.tasks[task.id]?.done).map((task) => task.id);
+    const fresh = homeFresh;
+    homeFresh = "";
+    const flagged = doneCount(homeCard) >= FLAG_AT;
+    const line = flagged ? `<p class="home-flag-line" role="status">${esc(t("homeFlag"))}</p>` : "";
+    stage.innerHTML = `${homeIslandSvg(doneIds, fresh, reduced, flagged)}${line}`;
+  }
+
   function placeStickers() {
+    paintHome();
     const pack = document.getElementById("sticker-pack");
     if (!pack) return;
     const portrait = window.matchMedia("(max-width: 980px) and (orientation: portrait)").matches;
@@ -2111,7 +2196,15 @@ export function mount({ scene, islands, flows, setPaused }) {
     const challenge = challengeKey
       ? `<div class="challenge-row"><button type="button" class="btn challenge" data-challenge="${challengeKey}">${esc(t(challengeGo))}</button><span class="challenge-stars" aria-label="${esc(t("arcadeStars", { n: earned }))}">${"★".repeat(earned)}${"☆".repeat(3 - earned)}</span></div>`
       : "";
-    const body = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button>${seal}<p class="eyebrow">${esc(island.no)}　${pillarChips(island.pillars)}</p><div class="sheet-name"><h2>${esc(island.nick)}</h2></div><section class="todo"><h3>${esc(t("youCan"))}</h3><ol>${actions}</ol></section><div class="ask-row"><button type="button" class="btn ask" data-ask="${esc(island.id)}">${esc(t("askPipi"))}</button></div>${challenge}${why}<p class="official">${esc(island.name)}</p>${say}<aside class="fact"><h3>${esc(t("didYouKnow"))}</h3><p>${esc(island.fact)}</p></aside><p class="kid-blurb">${esc(island.blurbKid)}</p><div class="detail-items">${items}</div><h3 class="out-title">${esc(t("outTitle"))}</h3><div class="related">${links}</div><details class="adult"><summary>${esc(t("adultSummary"))}</summary><p class="asof">${esc(t("dataAsOf", { date: DATA_AS_OF }))}</p><p>${esc(island.blurb)}</p><p class="source">${linkedSource(island)}</p><div class="adult-items">${adultItems}</div>${whyAdult}<p class="jump"><a href="${esc(island.href)}" target="_blank" rel="noopener noreferrer">${esc(island.hrefLabel)}</a></p></details>`;
+    const homeBlock = homeCardHtml({
+      island,
+      home: homeCard,
+      now: Date.now(),
+      date: seasonDate,
+      signing: homeSigning,
+      stamped: Boolean(book.islands[island.id]),
+    });
+    const body = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button>${seal}<p class="eyebrow">${esc(island.no)}　${pillarChips(island.pillars)}</p><div class="sheet-name"><h2>${esc(island.nick)}</h2></div><section class="todo"><h3>${esc(t("youCan"))}</h3><ol>${actions}</ol></section>${homeBlock}<div class="ask-row"><button type="button" class="btn ask" data-ask="${esc(island.id)}">${esc(t("askPipi"))}</button></div>${challenge}${why}<p class="official">${esc(island.name)}</p>${say}<aside class="fact"><h3>${esc(t("didYouKnow"))}</h3><p>${esc(island.fact)}</p></aside><p class="kid-blurb">${esc(island.blurbKid)}</p><div class="detail-items">${items}</div><h3 class="out-title">${esc(t("outTitle"))}</h3><div class="related">${links}</div><details class="adult"><summary>${esc(t("adultSummary"))}</summary><p class="asof">${esc(t("dataAsOf", { date: DATA_AS_OF }))}</p><p>${esc(island.blurb)}</p><p class="source">${linkedSource(island)}</p><div class="adult-items">${adultItems}</div>${whyAdult}<p class="jump"><a href="${esc(island.href)}" target="_blank" rel="noopener noreferrer">${esc(island.hrefLabel)}</a></p></details>`;
     sheet.innerHTML = `<div class="sheet-scroll">${body}</div><a class="hotline" href="tel:1922">${ICON_PHONE}<span>${esc(t("hotline"))}</span></a>`;
     if (fresh) {
       stampFreshId = null;
@@ -2508,6 +2601,25 @@ export function mount({ scene, islands, flows, setPaused }) {
       answerQuiz(choice);
       return;
     }
+    const homeTake = event.target.closest("[data-home-take]");
+    if (homeTake) {
+      const islandId = selectedIslandId();
+      homeCard = acceptHome(homeCard, homeTake.dataset.homeTake, Date.now(), seasonDate, Boolean(book.islands[islandId]));
+      renderSheet();
+      return;
+    }
+    const homePrint = event.target.closest("[data-home-print]");
+    if (homePrint) {
+      window.print();
+      return;
+    }
+    const homeDid = event.target.closest("[data-home-did]");
+    if (homeDid) {
+      homeSigning = homeDid.dataset.homeDid;
+      renderSheet();
+      sheet.querySelector("[data-home-hold]")?.focus();
+      return;
+    }
     const ask = event.target.closest("[data-ask]");
     if (ask) {
       openQuiz(ask.dataset.ask);
@@ -2525,6 +2637,35 @@ export function mount({ scene, islands, flows, setPaused }) {
     }
     const flow = event.target.closest("[data-flow]");
     if (flow) selectFlow(flow.dataset.flow, event);
+  });
+  sheet.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest("[data-home-hold]");
+    if (!button || event.button > 0) return;
+    startHold(button);
+  });
+  sheet.addEventListener("pointerup", (event) => {
+    if (!holdLive) return;
+    if (event.target.closest("[data-home-hold]")) cancelHold();
+  });
+  sheet.addEventListener("pointercancel", () => { if (holdLive) cancelHold(); });
+  sheet.addEventListener("keydown", (event) => {
+    const button = event.target.closest?.("[data-home-hold]");
+    if (!button) return;
+    if (event.key !== " " && event.key !== "Enter") return;
+    if (event.repeat) return;
+    event.preventDefault();
+    startHold(button);
+  });
+  sheet.addEventListener("keyup", (event) => {
+    const button = event.target.closest?.("[data-home-hold]");
+    if (!button) return;
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (holdLive) cancelHold();
+  });
+  document.getElementById("home-toggle")?.addEventListener("click", () => {
+    homeOpen = !homeExpanded();
+    paintHome();
   });
   germ.addEventListener("click", (event) => {
     if (event.target.closest("[data-germ-close]")) closeGerm();
@@ -2707,6 +2848,11 @@ export function mount({ scene, islands, flows, setPaused }) {
     if (modal.dataset.mode !== "grad") return;
     if (!window.confirm(t("gradResetAsk"))) return;
     resetPassport(book);
+    homeCard = clearHome();
+    homeSigning = "";
+    homeFresh = "";
+    homeOpen = null;
+    cancelHold();
     clearArcade();
     clearPostcard();
     postcardCard = { v: 1, to: "family", sign: "", sent: 0 };
