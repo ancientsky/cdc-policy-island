@@ -19,6 +19,7 @@ import { selfTest as homeSelfTest } from "./home.js";
 import { selfTest as quizSelfTest } from "./quiz.js";
 import { selfTest as chickSelfTest } from "./chick.js";
 import { applyClassQuality, selfTest as classSelfTest } from "./classroom.js";
+import { selfTest as diarySelfTest } from "./diary.js";
 import { mount } from "./ui.js";
 
 assertHexFrame();
@@ -171,7 +172,7 @@ document.addEventListener("visibilitychange", () => {
 startLoop();
 
 function writeDiag() {
-  const errors = [...scene.selfTest(), ...arcadeSelfTest(), ...homeSelfTest(), ...quizSelfTest(), ...chickSelfTest(), ...classSelfTest()];
+  const errors = [...scene.selfTest(), ...arcadeSelfTest(), ...homeSelfTest(), ...quizSelfTest(), ...chickSelfTest(), ...classSelfTest(), ...diarySelfTest()];
   const info = scene.debugState();
   const diag = document.querySelector("#diag");
   if (!diag) return;

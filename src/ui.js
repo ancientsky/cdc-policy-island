@@ -12,6 +12,7 @@ import { acceptHome, clearHome, doneCount, FLAG_AT, holdDone, HOLD_MS, HOME_TASK
 import { clearQuiz, drawRound, explainText, hintText, loadQuiz, pickMatches, quizSeals, recordRound, ROUND_SIZE, saidText, saveQuiz } from "./quiz.js";
 import { BUBBLE_MS, chickSvg, loadChick, nextChick, saveChick, stageFromCount, syncChick } from "./chick.js";
 import { classWanted, choicesFor, clearClass, COUNTDOWN_MS, firstKidLine, loadClass, markClassDone, routeKey, routeList, saveClass, sheetLines } from "./classroom.js";
+import { clearDiary, loadDiary, markDiaryRead, pageById, pageNo, pagesForRole, roleFromKey, roleKey, shotPlan, unlockedPages } from "./diary.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
 const SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 9.2l5 5.6M21 9.2l-5 5.6"/></svg>`;
@@ -178,6 +179,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   let lastFocus = null;
   const quiet = new URLSearchParams(location.search).has("quiet");
   let book = loadPassport();
+  let diaryCard = loadDiary();
   if (book.eggs?.saucer) scene.tipSaucer(true);
   let stampFreshId = null;
   let stampTimer = 0;
@@ -2398,7 +2400,9 @@ export function mount({ scene, islands, flows, setPaused }) {
     const carried = info.carried || t(info.carryKey || "carrySit");
     const n = Math.round(info.progress * 100);
     const photo = scene.personPortrait(info.index) || "";
-    sheet.innerHTML = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button><img class="person-photo" width="160" height="160" alt="${esc(t(info.roleKey))}" ${photo ? `src="${photo}"` : ""}><p class="eyebrow">${esc(info.flowTitle || "")}</p><h2>${esc(t(info.roleKey))}</h2><p class="person-line">${esc(t(info.lineKey))}</p><div class="person-cells"><div style="--c:${esc(info.toAccent)}">${esc(t("personSending", { what: carried }))}</div><div style="--c:${esc(info.fromAccent)}">${esc(t("personFrom", { name: info.fromName }))}</div><div style="--c:${esc(info.toAccent)}">${esc(t("personTo", { name: info.toName }))}</div></div><p class="person-status"><i class="breathe"></i><span>${esc(personStatus(info))}</span></p><div class="person-bar"><span style="width:${n}%"></span></div><p class="person-pct">${esc(t("personProgress", { n }))}</p>`;
+    const diaryPages = pagesForRole(roleFromKey(info.roleKey));
+    const diarySeen = diaryPages.length ? `<p class="person-diary">${esc(t("diarySeen", { pages: diaryPages.join("、") }))}</p>` : "";
+    sheet.innerHTML = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button><img class="person-photo" width="160" height="160" alt="${esc(t(info.roleKey))}" ${photo ? `src="${photo}"` : ""}><p class="eyebrow">${esc(info.flowTitle || "")}</p><h2>${esc(t(info.roleKey))}</h2><p class="person-line">${esc(t(info.lineKey))}</p>${diarySeen}<div class="person-cells"><div style="--c:${esc(info.toAccent)}">${esc(t("personSending", { what: carried }))}</div><div style="--c:${esc(info.fromAccent)}">${esc(t("personFrom", { name: info.fromName }))}</div><div style="--c:${esc(info.toAccent)}">${esc(t("personTo", { name: info.toName }))}</div></div><p class="person-status"><i class="breathe"></i><span>${esc(personStatus(info))}</span></p><div class="person-bar"><span style="width:${n}%"></span></div><p class="person-pct">${esc(t("personProgress", { n }))}</p>`;
     measureSafe();
   }
 
@@ -2481,7 +2485,10 @@ export function mount({ scene, islands, flows, setPaused }) {
       signing: homeSigning,
       stamped: Boolean(book.islands[island.id]),
     });
-    const body = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button>${seal}<p class="eyebrow">${esc(island.no)}　${pillarChips(island.pillars)}</p><div class="sheet-name"><h2>${esc(island.nick)}</h2></div><section class="todo"><h3>${esc(t("youCan"))}</h3><ol>${actions}</ol></section>${homeBlock}<div class="ask-row"><button type="button" class="btn ask" data-ask="${esc(island.id)}">${esc(t("askPipi"))}</button></div>${challenge}${why}<p class="official">${esc(island.name)}</p>${say}<aside class="fact"><h3>${esc(t("didYouKnow"))}</h3><p>${esc(island.fact)}</p></aside><p class="kid-blurb">${esc(island.blurbKid)}</p><div class="detail-items">${items}</div><h3 class="out-title">${esc(t("outTitle"))}</h3><div class="related">${links}</div><details class="adult"><summary>${esc(t("adultSummary"))}</summary><p class="asof">${esc(t("dataAsOf", { date: DATA_AS_OF }))}</p><p>${esc(island.blurb)}</p><p class="source">${linkedSource(island)}</p><div class="adult-items">${adultItems}</div>${whyAdult}<p class="jump"><a href="${esc(island.href)}" target="_blank" rel="noopener noreferrer">${esc(island.hrefLabel)}</a></p></details>`;
+    const diaryMark = book.islands[island.id]
+      ? `<button type="button" class="diary-mark" data-diary="${esc(island.id)}">${esc(t("diaryMark", { n: pageNo(island.id) }))}${diaryCard.read[island.id] ? "" : `<i class="diary-dot" aria-hidden="true"></i>`}</button>`
+      : "";
+    const body = `<button type="button" class="btn x" data-close aria-label="${esc(t("close"))}">×</button>${diaryMark}${seal}<p class="eyebrow">${esc(island.no)}　${pillarChips(island.pillars)}</p><div class="sheet-name"><h2>${esc(island.nick)}</h2></div><section class="todo"><h3>${esc(t("youCan"))}</h3><ol>${actions}</ol></section>${homeBlock}<div class="ask-row"><button type="button" class="btn ask" data-ask="${esc(island.id)}">${esc(t("askPipi"))}</button></div>${challenge}${why}<p class="official">${esc(island.name)}</p>${say}<aside class="fact"><h3>${esc(t("didYouKnow"))}</h3><p>${esc(island.fact)}</p></aside><p class="kid-blurb">${esc(island.blurbKid)}</p><div class="detail-items">${items}</div><h3 class="out-title">${esc(t("outTitle"))}</h3><div class="related">${links}</div><details class="adult"><summary>${esc(t("adultSummary"))}</summary><p class="asof">${esc(t("dataAsOf", { date: DATA_AS_OF }))}</p><p>${esc(island.blurb)}</p><p class="source">${linkedSource(island)}</p><div class="adult-items">${adultItems}</div>${whyAdult}<p class="jump"><a href="${esc(island.href)}" target="_blank" rel="noopener noreferrer">${esc(island.hrefLabel)}</a></p></details>`;
     sheet.innerHTML = `<div class="sheet-scroll">${body}</div><a class="hotline" href="tel:1922">${ICON_PHONE}<span>${esc(t("hotline"))}</span></a>`;
     if (fresh) {
       stampFreshId = null;
@@ -2888,7 +2895,241 @@ export function mount({ scene, islands, flows, setPaused }) {
     }
   });
   grownRoot.addEventListener("click", (event) => { onGrownClick(event); });
+  let diaryOpenId = "";
+  let diaryFrom = "";
+  let diaryGen = 0;
+  let diaryPainting = false;
+  let diaryQueue = [];
+  let diaryPointer = null;
+
+  function diaryProp(name) {
+    const box = `viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"`;
+    if (name === "thermometer") return `<svg ${box}><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M10 14.2V6a2 2 0 1 1 4 0v8.2a3 3 0 1 1-4 0z"/></svg>`;
+    if (name === "phone") return `<svg ${box}><rect x="8" y="3.5" width="8" height="17" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M11 17.5h2"/></svg>`;
+    if (name === "swab") return `<svg ${box}><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M8 17 15.2 7.2"/><circle cx="16.4" cy="5.6" r="2" fill="currentColor"/></svg>`;
+    if (name === "syringe") return `<svg ${box}><rect x="6" y="10" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4.5 12H6M16 12h3"/></svg>`;
+    if (name === "soap") return `<svg ${box}><rect x="6.5" y="8.5" width="11" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9.5 8.5V7a2.5 2.5 0 0 1 5 0v1.5"/></svg>`;
+    if (name === "bag") return `<svg ${box}><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M8 9.5h8l-.8 10H8.8z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M10 9.5V8a2 2 0 0 1 4 0v1.5"/></svg>`;
+    if (name === "mask") return `<svg ${box}><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M5 10c2.2 1.1 4.4 1.6 7 1.6s4.8-.5 7-1.6v4.6c0 2.2-3.1 3.8-7 3.8s-7-1.6-7-3.8z"/></svg>`;
+    return "";
+  }
+
+  function diaryLow() {
+    try {
+      const raw = JSON.parse(localStorage.getItem("cdc-island-gfx-v1") || "null");
+      if (raw && (raw.rung === "nopost" || raw.rung === "rescue")) return true;
+    } catch { /* a missing record still tries a portrait */ }
+    try {
+      return typeof scene.isLost === "function" && scene.isLost();
+    } catch {
+      return true;
+    }
+  }
+
+  function ensureDiary() {
+    let root = document.getElementById("diary");
+    if (root) return root;
+    root = document.createElement("section");
+    root.id = "diary";
+    root.hidden = true;
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-labelledby", "diary-title");
+    root.innerHTML = `<div class="diary-bar"><button type="button" data-diary-prev></button><h2 id="diary-title"></h2><button type="button" data-diary-next></button><button type="button" data-diary-close></button></div><div class="diary-grid"></div><p class="diary-flow"></p>`;
+    document.body.append(root);
+    root.addEventListener("click", (event) => {
+      if (event.target.closest("[data-diary-close]")) {
+        closeDiary();
+        return;
+      }
+      if (event.target.closest("[data-diary-prev]")) {
+        turnDiary(-1);
+        return;
+      }
+      if (event.target.closest("[data-diary-next]")) {
+        turnDiary(1);
+        return;
+      }
+      const flowBtn = event.target.closest("[data-diary-flow]");
+      if (!flowBtn) return;
+      const flowId = flowBtn.dataset.diaryFlow;
+      closeDiary();
+      selectFlow(flowId);
+    });
+    root.addEventListener("keydown", onDiaryKey);
+    root.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) return;
+      diaryPointer = { x: event.clientX, y: event.clientY, id: event.pointerId };
+      root.setPointerCapture?.(event.pointerId);
+    });
+    root.addEventListener("pointerup", (event) => {
+      if (!diaryPointer || event.pointerId !== diaryPointer.id) return;
+      const dx = event.clientX - diaryPointer.x;
+      const dy = event.clientY - diaryPointer.y;
+      diaryPointer = null;
+      if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
+      turnDiary(dx < 0 ? 1 : -1);
+    });
+    root.addEventListener("pointercancel", () => { diaryPointer = null; });
+    return root;
+  }
+
+  function onDiaryKey(event) {
+    const root = document.getElementById("diary");
+    if (!root || root.hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeDiary();
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      turnDiary(event.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = [...root.querySelectorAll("button")].filter((el) => !el.disabled);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function openDiary(id) {
+    if (!pageById(id) || !book.islands[id]) return;
+    diaryFrom = id;
+    const root = ensureDiary();
+    root.hidden = false;
+    paintDiary(id, "");
+    root.querySelector("[data-diary-close]")?.focus();
+  }
+
+  function closeDiary() {
+    const root = document.getElementById("diary");
+    const back = diaryFrom || diaryOpenId;
+    diaryOpenId = "";
+    diaryFrom = "";
+    diaryGen += 1;
+    diaryQueue = [];
+    diaryPointer = null;
+    if (root) root.hidden = true;
+    if (back) sheet.querySelector(`[data-diary="${back}"]`)?.focus();
+  }
+
+  function turnDiary(delta) {
+    const open = unlockedPages(book);
+    const index = open.findIndex((page) => page.island === diaryOpenId);
+    if (index < 0) return;
+    const next = open[index + delta];
+    if (!next) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    paintDiary(next.island, reduced ? "" : (delta > 0 ? "is-next" : "is-prev"));
+  }
+
+  function paintDiary(id, motion) {
+    const page = pageById(id);
+    const root = ensureDiary();
+    if (!page) return;
+    diaryOpenId = id;
+    diaryCard = markDiaryRead(diaryCard, id);
+    sheet.querySelector(`[data-diary="${id}"] .diary-dot`)?.remove();
+    const island = byId.get(id);
+    const flow = flows.find((item) => item.id === page.flow);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root.classList.toggle("is-reduced", reduced);
+    root.querySelector("#diary-title").textContent = `${t("diaryTitle")} · ${t("diaryMark", { n: pageNo(id) })}`;
+    root.querySelector("[data-diary-prev]").textContent = t("diaryPrev");
+    root.querySelector("[data-diary-next]").textContent = t("diaryNext");
+    root.querySelector("[data-diary-close]").textContent = t("diaryClose");
+    const open = unlockedPages(book);
+    const index = open.findIndex((item) => item.island === id);
+    root.querySelector("[data-diary-prev]").disabled = index <= 0;
+    root.querySelector("[data-diary-next]").disabled = index < 0 || index >= open.length - 1;
+    const grid = root.querySelector(".diary-grid");
+    grid.classList.remove("is-next", "is-prev");
+    grid.innerHTML = page.panels.map((item, panelIndex) => {
+      const act = item.you ? (island?.actions?.[0]?.label || "") : "";
+      const prop = diaryProp(item.prop);
+      const letter = [...t(roleKey(item.role))][0] || "";
+      return `<article class="diary-cell" data-panel="${panelIndex}" data-role="${esc(item.role)}"><div class="diary-face" data-face="${item.index}"><span class="diary-fallback">${esc(letter)}</span></div>${prop ? `<span class="diary-prop">${prop}</span>` : ""}<p class="diary-say">${esc(t(item.say))}</p>${act ? `<p class="diary-act">${esc(act)}</p>` : ""}</article>`;
+    }).join("");
+    const flowSlot = root.querySelector(".diary-flow");
+    flowSlot.innerHTML = flow
+      ? `<button type="button" data-diary-flow="${esc(flow.id)}">${esc(t("classFlow"))}：${esc(flow.kidTitle || flow.title)}</button>`
+      : "";
+    if (motion) {
+      requestAnimationFrame(() => {
+        grid.classList.remove("is-next", "is-prev");
+        void grid.offsetWidth;
+        grid.classList.add(motion);
+      });
+    }
+    queueFaces(page);
+  }
+
+  function queueFaces(page) {
+    const gen = ++diaryGen;
+    if (diaryLow()) {
+      diaryQueue = [];
+      return;
+    }
+    diaryQueue = page.panels.map((item, panelIndex) => ({ index: item.index, panelIndex }));
+    if (!diaryPainting) pumpFaces(gen);
+  }
+
+  function pumpFaces(gen) {
+    if (gen !== diaryGen || diaryPainting) return;
+    const job = diaryQueue.shift();
+    if (!job || !diaryOpenId) return;
+    diaryPainting = true;
+    requestAnimationFrame(() => {
+      diaryPainting = false;
+      if (gen !== diaryGen) {
+        pumpFaces(diaryGen);
+        return;
+      }
+      const face = document.querySelector(`#diary .diary-cell[data-panel="${job.panelIndex}"] .diary-face`);
+      let url = "";
+      let lost = false;
+      try {
+        if (typeof scene.isLost === "function" && scene.isLost()) lost = true;
+      } catch {
+        lost = true;
+      }
+      if (!lost) {
+        try {
+          url = scene.personPortrait(job.index) || "";
+        } catch {
+          url = "";
+          lost = true;
+        }
+      }
+      if (face && shotPlan({ low: false, lost, url }) === "photo") {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.width = 96;
+        img.height = 96;
+        img.src = url;
+        face.replaceChildren(img);
+      }
+      pumpFaces(gen);
+    });
+  }
+
   sheet.addEventListener("click", (event) => {
+    const diaryBtn = event.target.closest("[data-diary]");
+    if (diaryBtn?.dataset.diary) {
+      openDiary(diaryBtn.dataset.diary);
+      return;
+    }
     if (event.target.closest("[data-close]")) {
       if (state.person) closePerson();
       else clearSelection();
@@ -3169,6 +3410,8 @@ export function mount({ scene, islands, flows, setPaused }) {
     chickCard = saveChick(nextChick(chickCard));
     closeChickBook();
     clearClass();
+    diaryCard = clearDiary();
+    closeDiary();
     dexCard = emptyDex();
     dexShown = "";
     closeDex();

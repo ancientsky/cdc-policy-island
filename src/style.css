@@ -2979,3 +2979,90 @@ body.classroom #chapter {
   .class-sheet h2 { font-size: 22px; margin: 0 0 8px; }
   .class-sheet p { margin: 0 0 4px; }
 }
+#diary[hidden] { display: none !important; }
+#diary {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  overflow: auto;
+  background: var(--paper-solid);
+  color: var(--ink);
+}
+.diary-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.diary-bar h2 { flex: 1 1 160px; margin: 0; font: 700 var(--fs-lg)/1.3 var(--serif); }
+.diary-bar button, .diary-flow button, .diary-mark {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 2px solid var(--line);
+  background: var(--paper-solid);
+  color: var(--ink);
+  font: 700 var(--fs-md)/1.3 var(--sans);
+}
+.diary-mark {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: calc(100% - 48px);
+  margin: 0 0 8px;
+}
+.diary-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--teal);
+  display: inline-block;
+}
+.diary-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: minmax(170px, auto);
+  gap: 8px;
+  width: min(100%, 840px);
+  margin: 0 auto;
+}
+.diary-cell {
+  position: relative;
+  min-height: 170px;
+  padding: 8px;
+  border: 2px solid var(--line);
+  background: var(--paper-solid);
+  color: var(--ink);
+  overflow: hidden;
+}
+.diary-say, .diary-act { margin: 4px 0 0; }
+.diary-say { font: 700 var(--fs-md)/1.35 var(--sans); }
+.diary-act { font: 400 var(--fs-sm)/1.35 var(--sans); }
+.diary-face {
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.diary-face img { width: 96px; height: 96px; object-fit: cover; display: block; }
+.diary-fallback { font: 700 32px/1 var(--serif); }
+.diary-prop { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; color: var(--ink); }
+.diary-cell[data-role="officer"] .diary-face,
+.diary-cell[data-role="nurse"] .diary-face,
+.diary-cell[data-role="kid"] .diary-face { background: var(--teal); color: var(--paper-solid); }
+.diary-cell[data-role="lab"] .diary-face,
+.diary-cell[data-role="courier"] .diary-face { background: navy; color: white; }
+.diary-cell[data-role="chief"] .diary-face { background: gold; color: #24312c; }
+.diary-cell[data-role="elder"] .diary-face { background: brown; color: white; }
+.person-diary { margin: 0 0 8px; font: 700 var(--fs-sm)/1.4 var(--sans); }
+.diary-grid.is-next { animation: diary-next 200ms ease; }
+.diary-grid.is-prev { animation: diary-prev 200ms ease; }
+@keyframes diary-next { from { transform: translateX(24px); } to { transform: translateX(0); } }
+@keyframes diary-prev { from { transform: translateX(-24px); } to { transform: translateX(0); } }
+#diary.is-reduced .diary-grid,
+#diary.is-reduced .diary-grid.is-next,
+#diary.is-reduced .diary-grid.is-prev { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .diary-grid, .diary-grid.is-next, .diary-grid.is-prev { animation: none; }
+}
