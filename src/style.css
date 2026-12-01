@@ -1250,7 +1250,7 @@ html[data-theme="night"] .pin.hot b { background: var(--c-ink, var(--c, var(--te
   left: 24px;
   z-index: 4;
 }
-.guide, .mission { bottom: 84px; width: 280px; }
+.guide, .mission { bottom: 276px; width: 280px; }
 .guide[hidden], .mission[hidden], .mile[hidden] { display: none !important; }
 .guide, .mission-face, .mile {
   background: var(--paper);
@@ -1871,26 +1871,64 @@ html[data-theme="night"] .pin.hot b { background: var(--c-ink, var(--c, var(--te
   .guide, .mission {
     left: 8px;
     right: auto;
-    top: calc(104px + env(safe-area-inset-top));
+    top: calc(272px + env(safe-area-inset-top));
     bottom: auto;
     width: min(280px, calc(100vw - 16px));
   }
-  .mile { left: 8px; top: calc(176px + env(safe-area-inset-top)); }
-  body.detail .guide, body.detail .mission { left: 8px; }
+  .mile {
+    left: 8px;
+    top: auto;
+    bottom: calc(var(--sheet-peek) + 72px);
+    max-height: calc(100dvh - 360px - var(--sheet-peek));
+    overflow: hidden;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  .mile .caption-face {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+  }
+  .mile span {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding-left: 36px;
+  }
+  .mile .btn { flex: 0 0 auto; }
+  body.detail .guide, body.detail .mission {
+    left: 8px;
+    top: calc(116px + env(safe-area-inset-top));
+  }
+  body.detail .title-card { display: none; }
+  body.detail .mile {
+    left: 8px;
+    right: auto;
+    top: calc(248px + env(safe-area-inset-top));
+    bottom: auto;
+    max-height: min(200px, calc(54dvh - 260px));
+  }
+  body.detail .mile span { max-height: calc(1.45em * 3); }
 }
 
 @media (max-width: 420px) {
   #season-go { top: calc(118px + env(safe-area-inset-top)); }
   .title-card,
-  .guide,
-  .mission,
   .chapter,
   .repel-count,
   .view-menu { top: calc(166px + env(safe-area-inset-top)); }
+  .guide, .mission { top: calc(332px + env(safe-area-inset-top)); }
+  .mile { max-height: 180px; }
+  body.detail .guide, body.detail .mission { top: calc(172px + env(safe-area-inset-top)); }
+  body.detail .mile {
+    top: calc(300px + env(safe-area-inset-top));
+    max-height: min(150px, calc(54dvh - 312px));
+  }
 }
 @media (min-width: 981px) {
-  body.detail .guide, body.detail .mission { left: 412px; }
-  body.detail .mile { left: 412px; top: auto; bottom: 190px; }
+  body.detail .guide, body.detail .mission { left: 412px; bottom: 84px; }
+  body.detail .mile { left: auto; right: 84px; top: 16px; bottom: auto; }
 }
 .sr-only {
   position: absolute;
@@ -2879,7 +2917,9 @@ body.classroom #mission,
 body.classroom #repel-count,
 body.classroom .passport-hud,
 body.classroom #season-go,
-body.classroom #chapter {
+body.classroom #chapter,
+body.classroom #caption,
+body.classroom #mile {
   display: none !important;
 }
 .class-app {
@@ -2929,12 +2969,14 @@ body.classroom #chapter {
 .class-name { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font: 700 var(--fs-md)/1.4 var(--sans); }
 .class-name input { min-height: 44px; padding: 8px; border: 2px solid var(--line); background: var(--paper-solid); color: var(--ink); }
 .class-bar {
-  height: 96px;
+  min-height: 96px;
+  height: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  align-content: center;
   padding: 8px 12px;
-  overflow-x: auto;
   background: var(--paper-solid);
   color: var(--ink);
   border-top: 2px solid var(--line);
@@ -2948,6 +2990,12 @@ body.classroom #chapter {
   color: var(--ink);
   font: 700 var(--fs-md)/1.2 var(--sans);
   flex: 0 0 auto;
+  white-space: nowrap;
+}
+.class-bar [data-class-step] {
+  flex: 0 0 auto;
+  padding: 8px;
+  font: 700 var(--fs-md)/1.2 var(--sans);
 }
 .class-black {
   position: fixed;
@@ -2986,14 +3034,29 @@ body.classroom #chapter {
   z-index: 8;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   padding: 8px;
   overflow: auto;
   background: var(--paper-solid);
   color: var(--ink);
 }
-.diary-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.diary-bar h2 { flex: 1 1 160px; margin: 0; font: 700 var(--fs-lg)/1.3 var(--serif); }
+.diary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  align-items: center;
+  width: min(100%, 840px);
+  margin-top: auto;
+}
+.diary-bar h2 {
+  flex: 1 0 100%;
+  order: -1;
+  margin: 0;
+  text-align: center;
+  font: 700 var(--fs-lg)/1.3 var(--serif);
+}
 .diary-bar button, .diary-flow button, .diary-mark {
   min-width: 44px;
   min-height: 44px;
@@ -3008,7 +3071,7 @@ body.classroom #chapter {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: calc(100% - 48px);
+  width: calc(100% - 120px);
   margin: 0 0 8px;
 }
 .diary-dot {
@@ -3024,10 +3087,22 @@ body.classroom #chapter {
   grid-auto-rows: minmax(170px, auto);
   gap: 8px;
   width: min(100%, 840px);
-  margin: 0 auto;
+  margin: 0;
 }
+.diary-flow {
+  width: min(100%, 840px);
+  margin: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+.diary-flow button { max-width: 100%; height: auto; white-space: normal; text-align: center; }
 .diary-cell {
   position: relative;
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 4px;
+  align-content: start;
   min-height: 170px;
   padding: 8px;
   border: 2px solid var(--line);
@@ -3035,10 +3110,13 @@ body.classroom #chapter {
   color: var(--ink);
   overflow: hidden;
 }
-.diary-say, .diary-act { margin: 4px 0 0; }
-.diary-say { font: 700 var(--fs-md)/1.35 var(--sans); }
-.diary-act { font: 400 var(--fs-sm)/1.35 var(--sans); }
+.diary-say, .diary-act { margin: 0; }
+.diary-say { grid-column: 2; grid-row: 1; font: 700 var(--fs-md)/1.35 var(--sans); }
+.diary-act { grid-column: 2; grid-row: 2; font: 400 var(--fs-sm)/1.35 var(--sans); }
+.diary-cell:not(:has(.diary-act)) .diary-say { align-self: center; }
 .diary-face {
+  grid-column: 1;
+  grid-row: 1 / span 2;
   width: 96px;
   height: 96px;
   display: grid;
@@ -3047,7 +3125,29 @@ body.classroom #chapter {
 }
 .diary-face img { width: 96px; height: 96px; object-fit: cover; display: block; }
 .diary-fallback { font: 700 32px/1 var(--serif); }
-.diary-prop { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; color: var(--ink); }
+.diary-prop {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  justify-self: end;
+  align-self: end;
+  position: static;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  background: var(--paper-solid);
+  border: 2px solid var(--line);
+  border-radius: 4px;
+  pointer-events: none;
+}
+.diary-prop svg { width: 22px; height: 22px; display: block; }
+@media (max-width: 720px) {
+  .diary-face, .diary-prop { grid-row: 1; }
+  .diary-say { grid-column: 1 / -1; grid-row: 2; align-self: start; }
+  .diary-act { grid-column: 1 / -1; grid-row: 3; }
+}
 .diary-cell[data-role="officer"] .diary-face,
 .diary-cell[data-role="nurse"] .diary-face,
 .diary-cell[data-role="kid"] .diary-face { background: var(--teal); color: var(--paper-solid); }
