@@ -10,6 +10,7 @@ import { allOpen, CELLS, GROUPS, clearDex, emptyDex, hasFresh, isGold, loadDex, 
 import { isOn, play as playSfx, toggle as toggleSound } from "./sfx.js";
 import { acceptHome, clearHome, doneCount, FLAG_AT, holdDone, HOLD_MS, HOME_TASKS, homeCardHtml, homeIslandSvg, loadHome, signHome } from "./home.js";
 import { clearQuiz, drawRound, explainText, hintText, loadQuiz, pickMatches, quizSeals, recordRound, ROUND_SIZE, saidText, saveQuiz } from "./quiz.js";
+import { BUBBLE_MS, chickSvg, loadChick, nextChick, saveChick, stageFromCount, syncChick } from "./chick.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
 const SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 9.2l5 5.6M21 9.2l-5 5.6"/></svg>`;
@@ -201,7 +202,7 @@ export function mount({ scene, islands, flows, setPaused }) {
   const hud = document.querySelector(".hud");
   const passportHud = document.createElement("div");
   passportHud.className = "passport-hud";
-  passportHud.innerHTML = `<b class="passport-count" id="passport-count"></b><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><button type="button" class="btn" id="grown-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span><section class="home-isle" id="home-isle"><button type="button" class="btn" id="home-toggle" aria-controls="home-stage" aria-expanded="true"></button><div class="home-stage" id="home-stage"></div></section>`;
+  passportHud.innerHTML = `<span class="chick-slot"><button type="button" id="chick-go" data-stage="0"></button><b class="passport-count" id="passport-count"></b></span><p class="chick-bubble" id="chick-bubble" hidden></p><span class="arcade-stars" id="arcade-stars"></span><span class="sticker-chip" id="sticker-chip"></span><button type="button" class="btn" id="dex-go"></button><button type="button" class="btn postcard-go" id="postcard-go"></button><button type="button" class="btn" id="rush-go" hidden></button><button type="button" class="btn" id="grown-go" hidden></button><p class="postcard-hint" id="postcard-hint" hidden></p><span class="passport-bar" id="passport-bar"></span><span class="sticker-pack" id="sticker-pack"><span class="sticker-total" id="sticker-total"></span><span class="sticker-row" id="sticker-row"></span><span class="season-row" id="season-row"></span><span class="season-row" id="dex-row" hidden></span><span class="sticker-line" id="sticker-line" role="status" hidden></span></span><section class="home-isle" id="home-isle"><button type="button" class="btn" id="home-toggle" aria-controls="home-stage" aria-expanded="true"></button><div class="home-stage" id="home-stage"></div></section>`;
   hud.append(passportHud);
   const postcard = document.createElement("section");
   postcard.id = "postcard";
@@ -228,10 +229,22 @@ export function mount({ scene, islands, flows, setPaused }) {
   let grownCorrect = 0;
   let grownLarge = false;
   let grownOpen = false;
+  let chickCard = loadChick();
+  let chickQueue = "";
+  let chickBubbleTimer = 0;
+  let chickBubbleKey = "";
   const grownRoot = document.createElement("div");
   grownRoot.id = "grown-quiz";
   grownRoot.hidden = true;
   document.body.append(grownRoot);
+  const chickBook = document.createElement("section");
+  chickBook.id = "chick-book";
+  chickBook.hidden = true;
+  chickBook.setAttribute("role", "dialog");
+  chickBook.setAttribute("aria-modal", "true");
+  chickBook.setAttribute("aria-labelledby", "chick-book-title");
+  chickBook.innerHTML = `<div class="chick-book"><h2 id="chick-book-title"></h2><p class="chick-gen"></p><ol class="chick-pages"></ol><button type="button" class="btn" data-chick-close></button></div>`;
+  document.body.append(chickBook);
   let holdFrame = 0;
   let holdLive = false;
   let holdButton = null;
@@ -307,6 +320,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       window.clearTimeout(mileTimer);
       mile.hidden = true;
       mile.classList.remove("is-season");
+      flushChickQueue();
       if (id) selectIsland(id);
       return;
     }
@@ -314,6 +328,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     if (!button) return;
     window.clearTimeout(mileTimer);
     mile.hidden = true;
+    flushChickQueue();
     selectScenario("health", event);
   });
   seasonBtn.addEventListener("click", () => showSeasonMile(true));
@@ -662,6 +677,92 @@ export function mount({ scene, islands, flows, setPaused }) {
     else tools.append(lang);
   }
 
+  function reducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function syncChickCard() {
+    const synced = syncChick(chickCard, book.islands);
+    chickCard = synced.store;
+    if (synced.changed) saveChick(chickCard);
+  }
+
+  function showChickBubble(key) {
+    const el = document.getElementById("chick-bubble");
+    if (!el || !key) return;
+    chickBubbleKey = key;
+    el.textContent = t(key);
+    el.hidden = false;
+    window.clearTimeout(chickBubbleTimer);
+    chickBubbleTimer = window.setTimeout(() => {
+      el.hidden = true;
+      chickBubbleKey = "";
+    }, BUBBLE_MS);
+  }
+
+  function chickMileBlocks() {
+    if (mile.hidden) return false;
+    const key = String(mile.dataset.key || "");
+    return key === "mile1" || key === "mile7" || key === "say" || key === "season" || key === "seasonGot" || key.startsWith("egg");
+  }
+
+  function queueChickBubble(key) {
+    if (chickMileBlocks()) {
+      chickQueue = key;
+      return;
+    }
+    showChickBubble(key);
+  }
+
+  function flushChickQueue() {
+    if (!chickQueue || chickMileBlocks()) return;
+    const key = chickQueue;
+    chickQueue = "";
+    showChickBubble(key);
+  }
+
+  function paintChickBook() {
+    if (chickBook.hidden) return;
+    chickBook.querySelector("#chick-book-title").textContent = t("chickBook");
+    chickBook.querySelector(".chick-gen").textContent = t("chickGen", { n: chickCard.gen });
+    chickBook.querySelector(".chick-pages").innerHTML = ordered.map((island) => {
+      const learned = Boolean(chickCard.notes?.[island.id]);
+      const line = learned ? t(`chick_${island.id}`) : t("chickYet");
+      const pin = learned ? `<i class="seal">${esc(island.pin)}</i>` : "";
+      return `<li class="chick-row${learned ? " is-learned" : ""}"><span>${esc(line)}</span>${pin}</li>`;
+    }).join("");
+    chickBook.querySelector("[data-chick-close]").textContent = t("chickClose");
+  }
+
+  function paintChick(hop) {
+    syncChickCard();
+    const button = document.getElementById("chick-go");
+    if (!button) return;
+    const stage = stageFromCount(Object.keys(book.islands).length);
+    button.dataset.stage = String(stage);
+    button.innerHTML = chickSvg(stage);
+    button.setAttribute("aria-label", t("chickBook"));
+    if (hop && !reducedMotion()) {
+      button.classList.remove("is-hop");
+      void button.offsetWidth;
+      button.classList.add("is-hop");
+    }
+    const bubble = document.getElementById("chick-bubble");
+    if (bubble && chickBubbleKey) bubble.textContent = t(chickBubbleKey);
+    paintChickBook();
+  }
+
+  function openChickBook() {
+    chickBook.hidden = false;
+    paintChickBook();
+    chickBook.querySelector("[data-chick-close]")?.focus();
+  }
+
+  function closeChickBook() {
+    chickBook.hidden = true;
+    document.getElementById("chick-go")?.focus();
+  }
+
   function paintPassport(pop) {
     const view = {
       islands: Object.keys(book.islands).length,
@@ -692,6 +793,7 @@ export function mount({ scene, islands, flows, setPaused }) {
       rushBtn.hidden = !rushReady();
     }
     paintGrownButton();
+    paintChick(false);
     if (chip) {
       chip.textContent = `★${got.length}`;
       chip.setAttribute("aria-label", t("stickerTotal", { n: got.length }));
@@ -1123,6 +1225,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     mileTimer = window.setTimeout(() => {
       mile.hidden = true;
       mile.classList.remove("is-season");
+      flushChickQueue();
     }, 6000);
   }
 
@@ -1388,7 +1491,10 @@ export function mount({ scene, islands, flows, setPaused }) {
     mile.hidden = false;
     const text = paintMile();
     window.clearTimeout(mileTimer);
-    mileTimer = window.setTimeout(() => { mile.hidden = true; }, mileWait(text));
+    mileTimer = window.setTimeout(() => {
+      mile.hidden = true;
+      flushChickQueue();
+    }, mileWait(text));
   }
 
   function showSay(islandId) {
@@ -1398,7 +1504,10 @@ export function mount({ scene, islands, flows, setPaused }) {
     mile.hidden = false;
     const text = paintMile();
     window.clearTimeout(mileTimer);
-    mileTimer = window.setTimeout(() => { mile.hidden = true; }, mileWait(text));
+    mileTimer = window.setTimeout(() => {
+      mile.hidden = true;
+      flushChickQueue();
+    }, mileWait(text));
   }
 
   function noteNight(islandId) {
@@ -1588,7 +1697,7 @@ export function mount({ scene, islands, flows, setPaused }) {
         ? `<i class="sticker">${esc(t(mark))}</i>`
         : `<i class="sticker miss" aria-hidden="true">?</i>`
     )).join("");
-    $("modal-body").innerHTML = `<div class="sheet-say"><div class="guide-face">${esc(t("guideMark"))}</div><p class="guide-say">${esc(t("gradBody"))}</p></div><div class="seals">${seals}</div><div class="grad-stickers" aria-label="${esc(t("stickerTotal", { n: stickerGot }))}">${stickerChips}</div><p>${esc(t("gradRepel", { n: game.total }))}</p><button type="button" class="btn btn--solid" data-certificate>${esc(t("postcardCert"))}</button>`;
+    $("modal-body").innerHTML = `<div class="sheet-say"><div class="guide-face">${esc(t("guideMark"))}</div><p class="guide-say">${esc(t("chickFly"))}</p><p class="guide-say">${esc(t("gradBody"))}</p></div><div class="seals">${seals}</div><div class="grad-stickers" aria-label="${esc(t("stickerTotal", { n: stickerGot }))}">${stickerChips}</div><p>${esc(t("gradRepel", { n: game.total }))}</p><button type="button" class="btn btn--solid" data-certificate>${esc(t("postcardCert"))}</button>`;
     $("modal-next").textContent = t("gradAgain");
     $("modal-skip").hidden = false;
     $("modal-skip").textContent = t("home");
@@ -1610,6 +1719,12 @@ export function mount({ scene, islands, flows, setPaused }) {
     const mileKey = String(mile.dataset.key || "");
     const holdMile = !mile.hidden && (mileKey.startsWith("egg") || mileKey === "say" || mileKey === "season" || mileKey === "seasonGot");
     if ((seen === 1 || seen === 7) && !holdMile) showMile(seen === 1 ? "mile1" : "mile7");
+    if (!chickCard.notes[id]) {
+      chickCard.notes[id] = Date.now();
+      saveChick(chickCard);
+    }
+    paintChick(true);
+    queueChickBubble(`chick_${id}`);
     grantSeason(false);
     if (seen === 14 && !book.done) {
       book.done = true;
@@ -2753,6 +2868,24 @@ export function mount({ scene, islands, flows, setPaused }) {
   });
   document.getElementById("rush-go")?.addEventListener("click", () => arcade.open("rush"));
   document.getElementById("grown-go")?.addEventListener("click", () => openGrownQuiz());
+  document.getElementById("chick-go")?.addEventListener("click", () => openChickBook());
+  chickBook.addEventListener("click", (event) => {
+    if (event.target.closest("[data-chick-close]")) closeChickBook();
+  });
+  chickBook.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || chickBook.hidden) return;
+    const items = [...chickBook.querySelectorAll("button")].filter((el) => !el.hidden);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
   grownRoot.addEventListener("click", (event) => { onGrownClick(event); });
   sheet.addEventListener("click", (event) => {
     if (event.target.closest("[data-close]")) {
@@ -3025,6 +3158,8 @@ export function mount({ scene, islands, flows, setPaused }) {
     clearDex();
     grownCard = clearQuiz();
     closeGrownQuiz();
+    chickCard = saveChick(nextChick(chickCard));
+    closeChickBook();
     dexCard = emptyDex();
     dexShown = "";
     closeDex();
@@ -3038,6 +3173,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     paintPins();
     paintMission();
     showSeasonMile(false);
+    queueChickBubble("chickNext");
   });
   modal.querySelector(".modal-card").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.tagName !== "BUTTON") {
@@ -3061,7 +3197,10 @@ export function mount({ scene, islands, flows, setPaused }) {
   $("modal-next").addEventListener("click", () => {
     const grad = modal.dataset.mode === "grad";
     closeModal();
-    if (grad) paintMission();
+    if (grad) {
+      showChickBubble("chickNext");
+      paintMission();
+    }
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
@@ -3075,6 +3214,10 @@ export function mount({ scene, islands, flows, setPaused }) {
       paintSound();
     } else if (event.key === "Escape") {
       if (arcade.isOpen()) return;
+      if (!chickBook.hidden) {
+        closeChickBook();
+        return;
+      }
       if (grownOpen) {
         closeGrownQuiz();
         return;

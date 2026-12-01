@@ -57,6 +57,10 @@ const _saucerAt = new THREE.Vector3();
 const _pipiAt = new THREE.Vector3();
 const _pipiAhead = new THREE.Vector3();
 const _pipiDir = new THREE.Vector3();
+// Pipi's bill faces local -z, so local +x is the bird's right.
+const _chickLocal = new THREE.Vector3(0.22, 0.06, 0.04);
+const _chickWorld = new THREE.Vector3();
+const _chickQuat = new THREE.Quaternion();
 const mixA = new THREE.Color();
 const mixB = new THREE.Color();
 const ASLEEP = new THREE.Color(P.k8a8f93);
@@ -323,6 +327,15 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
   const noShadow = !gfxState.shadow;
   const usePost = gfxState.post;
   const renderer = new THREE.WebGLRenderer({ canvas, context: gl });
+  let scenePassCalls = 0;
+  let watchScenePass = false;
+  const renderScene = renderer.render.bind(renderer);
+  renderer.render = (targetScene, targetCamera) => {
+    renderScene(targetScene, targetCamera);
+    if (!watchScenePass) return;
+    scenePassCalls = renderer.info.render.calls;
+    watchScenePass = false;
+  };
   // A loss can arrive while createScene is still building later bindings.
   // Until lossReady, only record it and hide labels that already exist.
   let contextLost = false;
@@ -1344,6 +1357,8 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
   let pipiFlash = 0;
   let pipiCam = null;
   let pipiWingT = 0;
+  let chickMesh = null;
+  let chickMat = null;
   let perchLamp = null;
   const crews = [];
   const crewMarks = [];
@@ -2328,7 +2343,48 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     };
   }
 
+  function chickRungSkips() {
+    return gfxState.rung === "nopost" || gfxState.rung === "rescue";
+  }
+
+  function placeChick() {
+    if (!chickMesh || !pipi) return;
+    pipi.group.updateWorldMatrix(true, false);
+    _chickWorld.copy(_chickLocal);
+    pipi.group.localToWorld(_chickWorld);
+    chickMesh.position.copy(_chickWorld);
+    pipi.group.getWorldQuaternion(_chickQuat);
+    chickMesh.quaternion.copy(_chickQuat);
+    chickMesh.scale.setScalar(0.55);
+  }
+
+  function clearCelebrateChick() {
+    if (!chickMesh) return;
+    chickMesh.removeFromParent();
+    chickMat?.dispose();
+    chickMesh = null;
+    chickMat = null;
+  }
+
+  function mountCelebrateChick() {
+    if (chickMesh || reduced || chickRungSkips() || !pipi) return;
+    const body = pipi.group.getObjectByName("body");
+    if (!body?.geometry) return;
+    if (!pipi.group.visible && pipiMode !== "perch" && pipiMode !== "wood" && pipiMode !== "fly" && pipiMode !== "flash") {
+      const lane = northLane();
+      if (lane?.points?.length) poseSpoonbill(pipi.group, lane.points, 0.35);
+    }
+    chickMat = new THREE.MeshStandardMaterial({ color: P.cffffff, roughness: 0.7, flatShading: true });
+    chickMesh = new THREE.Mesh(body.geometry, chickMat);
+    chickMesh.name = "chick";
+    chickMesh.castShadow = false;
+    chickMesh.receiveShadow = false;
+    scene.add(chickMesh);
+    placeChick();
+  }
+
   function finishCelebrate() {
+    clearCelebrateChick();
     const cb = celebrateCb;
     celebrateCb = null;
     if (typeof cb === "function") cb();
@@ -3911,6 +3967,8 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
     poseBlobs();
     kit.sync();
     poseGrade();
+    if (chickMesh) placeChick();
+    watchScenePass = true;
     try {
       if (post && drawPost) {
         try {
@@ -6281,6 +6339,7 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       finishCelebrate();
       return;
     }
+    mountCelebrateChick();
     noteInput();
     bird = false;
     selected.clear();
@@ -6338,6 +6397,27 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       },
       pickEgg(id) {
         pickCb({ kind: "egg", id, x: 120, y: 140 });
+        return true;
+      },
+      chickState() {
+        return { live: Boolean(chickMesh), sceneDraws: scenePassCalls, rung: gfxState.rung };
+      },
+      measureChick() {
+        if (!chickMesh) return { live: false, delta: 0 };
+        const see = () => {
+          renderScene(scene, camera);
+          return renderer.info.render.calls;
+        };
+        placeChick();
+        chickMesh.visible = true;
+        const on = see();
+        chickMesh.visible = false;
+        const off = see();
+        chickMesh.visible = true;
+        return { live: true, on, off, delta: on - off };
+      },
+      playCelebrate() {
+        celebrate([], () => {});
         return true;
       },
     });
@@ -6546,6 +6626,8 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
         flows: flowViews.filter((route) => route.line.visible === true).length,
         lit: [...views.values()].filter((view) => view.lit).map((view) => view.island.id),
         draws: renderer.info.render.calls,
+        sceneDraws: scenePassCalls,
+        chick: Boolean(chickMesh),
         instances: kit.instanceCount(),
         hour,
         night: look.night,
