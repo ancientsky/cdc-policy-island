@@ -6402,6 +6402,15 @@ export async function createScene(canvas, data, { reduced = false, rescue = fals
       chickState() {
         return { live: Boolean(chickMesh), sceneDraws: scenePassCalls, rung: gfxState.rung };
       },
+      classCam() {
+        return {
+          flightCut,
+          flight: Boolean(flight),
+          theta: cam.theta,
+          radius: cam.radius,
+          target: [cam.target.x, cam.target.y, cam.target.z],
+        };
+      },
       measureChick() {
         if (!chickMesh) return { live: false, delta: 0 };
         const see = () => {

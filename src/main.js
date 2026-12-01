@@ -18,6 +18,7 @@ import { selfTest as arcadeSelfTest } from "./arcade.js";
 import { selfTest as homeSelfTest } from "./home.js";
 import { selfTest as quizSelfTest } from "./quiz.js";
 import { selfTest as chickSelfTest } from "./chick.js";
+import { applyClassQuality, selfTest as classSelfTest } from "./classroom.js";
 import { mount } from "./ui.js";
 
 assertHexFrame();
@@ -170,7 +171,7 @@ document.addEventListener("visibilitychange", () => {
 startLoop();
 
 function writeDiag() {
-  const errors = [...scene.selfTest(), ...arcadeSelfTest(), ...homeSelfTest(), ...quizSelfTest(), ...chickSelfTest()];
+  const errors = [...scene.selfTest(), ...arcadeSelfTest(), ...homeSelfTest(), ...quizSelfTest(), ...chickSelfTest(), ...classSelfTest()];
   const info = scene.debugState();
   const diag = document.querySelector("#diag");
   if (!diag) return;
@@ -355,6 +356,7 @@ async function bootScene() {
     failWebgl(error);
   }
 }
+applyClassQuality(location.search);
 bootScene();
 
 let debugLoading = null;

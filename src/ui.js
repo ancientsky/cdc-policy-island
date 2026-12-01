@@ -11,6 +11,7 @@ import { isOn, play as playSfx, toggle as toggleSound } from "./sfx.js";
 import { acceptHome, clearHome, doneCount, FLAG_AT, holdDone, HOLD_MS, HOME_TASKS, homeCardHtml, homeIslandSvg, loadHome, signHome } from "./home.js";
 import { clearQuiz, drawRound, explainText, hintText, loadQuiz, pickMatches, quizSeals, recordRound, ROUND_SIZE, saidText, saveQuiz } from "./quiz.js";
 import { BUBBLE_MS, chickSvg, loadChick, nextChick, saveChick, stageFromCount, syncChick } from "./chick.js";
+import { classWanted, choicesFor, clearClass, COUNTDOWN_MS, firstKidLine, loadClass, markClassDone, routeKey, routeList, saveClass, sheetLines } from "./classroom.js";
 
 const SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.2 9.2a3.6 3.6 0 0 1 0 5.6M17.6 7a6.4 6.4 0 0 1 0 10"/></svg>`;
 const SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 9.2l5 5.6M21 9.2l-5 5.6"/></svg>`;
@@ -3109,7 +3110,8 @@ export function mount({ scene, islands, flows, setPaused }) {
   });
   function helpHtml() {
     const steps = introSteps().slice(1).map((step) => `<p><b>${esc(step.title)}</b><br>${esc(step.body)}</p>`).join("");
-    return `<p>${esc(t("helpBody"))}</p>${steps}`;
+    const teach = classWanted(location.search) ? "" : `<p><button type="button" class="btn class-open" data-class-open>${esc(t("classGo"))}</button></p>`;
+    return `<p>${esc(t("helpBody"))}</p>${steps}${teach}`;
   }
   $("sound").addEventListener("click", () => {
     toggleSound();
@@ -3128,6 +3130,12 @@ export function mount({ scene, islands, flows, setPaused }) {
   });
   $("about").addEventListener("click", showAbout);
   modal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-class-open]")) {
+      const url = new URL(location.href);
+      url.searchParams.set("class", "1");
+      location.assign(url.toString());
+      return;
+    }
     if (!event.target.closest("[data-certificate]")) return;
     closeModal();
     openPostcard("certificate");
@@ -3160,6 +3168,7 @@ export function mount({ scene, islands, flows, setPaused }) {
     closeGrownQuiz();
     chickCard = saveChick(nextChick(chickCard));
     closeChickBook();
+    clearClass();
     dexCard = emptyDex();
     dexShown = "";
     closeDex();
@@ -3477,9 +3486,254 @@ export function mount({ scene, islands, flows, setPaused }) {
   }
   window.addEventListener("resize", measureSafe);
 
+  function startClass() {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const toneKey = { red: "classRed", yellow: "classYellow", blue: "classBlue" };
+    let card = loadClass();
+    let route = null;
+    let stop = 0;
+    let beat = 0;
+    let timer = 0;
+    let left = 0;
+    const app = document.createElement("div");
+    app.id = "class-app";
+    app.className = "class-app";
+    app.innerHTML = `<div class="class-panel"><p class="class-phone"></p><div data-class-view="pick"></div><div data-class-view="play" hidden></div><div data-class-view="end" hidden></div></div><div class="class-bar"><button type="button" data-class="prev"></button><button type="button" data-class="next"></button><button type="button" data-class="black"></button><button type="button" data-class="full"></button><button type="button" data-class="exit"></button><span data-class-step></span></div>`;
+    const black = document.createElement("div");
+    black.id = "class-black";
+    black.className = "class-black";
+    black.hidden = true;
+    const sheet = document.createElement("section");
+    sheet.id = "class-sheet";
+    sheet.className = "class-sheet";
+    document.body.append(app, black, sheet);
+    app.querySelector(".class-phone").textContent = t("classPhone");
+    const pick = app.querySelector("[data-class-view=pick]");
+    const play = app.querySelector("[data-class-view=play]");
+    const end = app.querySelector("[data-class-view=end]");
+    const stepLabel = app.querySelector("[data-class-step]");
+
+    function stopTimer() {
+      window.clearInterval(timer);
+      timer = 0;
+      left = 0;
+    }
+
+    function show(name) {
+      pick.hidden = name !== "pick";
+      play.hidden = name !== "play";
+      end.hidden = name !== "end";
+      app.dataset.view = name;
+      app.dataset.route = route ? route.id : "";
+      app.dataset.stop = String(stop);
+      app.dataset.beat = String(beat);
+    }
+
+    function paintBar() {
+      app.querySelector("[data-class=prev]").textContent = t("classPrev");
+      app.querySelector("[data-class=next]").textContent = t("classNext");
+      app.querySelector("[data-class=black]").textContent = t("classBlack");
+      app.querySelector("[data-class=full]").textContent = t("classFull");
+      app.querySelector("[data-class=exit]").textContent = t("classExit");
+      stepLabel.textContent = route ? t("classStop", { n: stop + 1 }) : "";
+    }
+
+    function paintSheet() {
+      if (!route) {
+        sheet.innerHTML = "";
+        return;
+      }
+      const name = card.className || t("classNoName");
+      const rows = sheetLines(route, ordered, flows).map((line) => `<li><b>${esc(line.nick)}</b> ${esc(line.pin)}<p>${esc(t("classBlank"))} __________</p><p>${esc(t("classHome"))}：${esc(line.act)}</p><p>${esc(t("classFlow"))}：${esc(line.flow)}</p></li>`).join("");
+      sheet.innerHTML = `<h2>${esc(t(routeKey(route.id)))}</h2><p>${esc(t("classDone", { name, n: route.stops.length }))}</p><ol>${rows}</ol>`;
+    }
+
+    function paintPick() {
+      stopTimer();
+      route = null;
+      const routes = routeList(seasonDate);
+      pick.innerHTML = `<h2 class="class-q">${esc(t("classPick"))}</h2><div class="class-routes">${routes.map((item) => `<button type="button" data-class-route="${esc(item.id)}">${esc(t(routeKey(item.id)))}</button>`).join("")}</div>`;
+      show("pick");
+      paintBar();
+      paintSheet();
+    }
+
+    function look(id) {
+      scene.focusIslands([id]);
+      scene.setHotItem(null);
+    }
+
+    function paintPlay() {
+      const island = byId.get(route.stops[stop]);
+      const revealed = beat > 0;
+      const buttons = choicesFor(island, ordered).map((choice) => {
+        const mark = revealed && choice.ok ? " is-right" : "";
+        return `<div class="class-choice${mark}" data-tone="${choice.tone}"><i>${esc(t(toneKey[choice.tone]))}</i><b>${esc(choice.text)}</b></div>`;
+      }).join("");
+      const say = revealed ? `<p class="class-say">${esc(firstKidLine(island.blurbKid))}</p>` : "";
+      const act = beat === 2
+        ? `<p class="class-act">${esc(island.actions[0].label)}</p><button type="button" data-class="do">${esc(t("classDo"))}</button><b class="class-count${reduced ? " is-reduced" : ""}"${left ? "" : " hidden"}>${left ? String(Math.ceil(left / 1000)) : ""}</b>`
+        : "";
+      play.innerHTML = `<p class="class-kicker">${esc(island.nick)}</p><h2 class="class-q">${esc(t("classAsk"))}</h2><div class="class-choices">${buttons}</div>${say}${act}`;
+      show("play");
+      paintBar();
+    }
+
+    function paintEnd() {
+      stopTimer();
+      const name = card.className || t("classNoName");
+      end.innerHTML = `<h2 class="class-q">${esc(t("classDone", { name, n: route.stops.length }))}</h2><label class="class-name">${esc(t("className"))}<input id="class-name" maxlength="16" autocomplete="off" value="${esc(card.className)}" placeholder="${esc(t("classNameHint"))}"></label><button type="button" data-class="print">${esc(t("classPrint"))}</button>`;
+      show("end");
+      paintBar();
+      paintSheet();
+    }
+
+    function beginRoute(id) {
+      route = routeList(seasonDate).find((item) => item.id === id) || null;
+      if (!route) return;
+      stop = 0;
+      beat = 0;
+      stopTimer();
+      look(route.stops[0]);
+      paintPlay();
+      paintSheet();
+    }
+
+    function go(delta) {
+      if (!route) {
+        if (delta > 0) {
+          const first = routeList(seasonDate)[0];
+          if (first) beginRoute(first.id);
+        }
+        return;
+      }
+      stopTimer();
+      let nextBeat = beat + delta;
+      let nextStop = stop;
+      if (nextBeat > 2) {
+        nextBeat = 0;
+        nextStop += 1;
+      }
+      if (nextBeat < 0) {
+        nextBeat = 2;
+        nextStop -= 1;
+      }
+      if (nextStop >= route.stops.length) {
+        card = markClassDone(card, route.id);
+        paintEnd();
+        return;
+      }
+      if (nextStop < 0) {
+        nextStop = 0;
+        nextBeat = 0;
+      }
+      const moved = nextStop !== stop;
+      stop = nextStop;
+      beat = nextBeat;
+      if (moved) look(route.stops[stop]);
+      paintPlay();
+    }
+
+    function startCountdown() {
+      stopTimer();
+      left = COUNTDOWN_MS;
+      paintPlay();
+      if (isOn()) playSfx("tick");
+      timer = window.setInterval(() => {
+        left -= 1000;
+        if (left <= 0) {
+          stopTimer();
+          paintPlay();
+          return;
+        }
+        const node = play.querySelector(".class-count");
+        if (node) {
+          node.hidden = false;
+          node.textContent = String(Math.ceil(left / 1000));
+          if (!reduced) {
+            node.classList.remove("is-live");
+            void node.offsetWidth;
+            node.classList.add("is-live");
+          }
+        }
+        if (isOn()) playSfx("tick");
+      }, 1000);
+    }
+
+    function fullscreen() {
+      const node = document.documentElement;
+      const ask = document.fullscreenElement ? document.exitFullscreen() : node.requestFullscreen?.();
+      Promise.resolve(ask).catch(() => {});
+    }
+
+    app.addEventListener("click", (event) => {
+      const routeBtn = event.target.closest("[data-class-route]");
+      if (routeBtn) {
+        beginRoute(routeBtn.dataset.classRoute);
+        return;
+      }
+      const action = event.target.closest("[data-class]");
+      if (!action) return;
+      const kind = action.dataset.class;
+      if (kind === "prev") go(-1);
+      else if (kind === "next") go(1);
+      else if (kind === "black") black.hidden = !black.hidden;
+      else if (kind === "full") fullscreen();
+      else if (kind === "exit") {
+        const url = new URL(location.href);
+        url.searchParams.delete("class");
+        location.assign(url.toString());
+      } else if (kind === "do") startCountdown();
+      else if (kind === "print") window.print();
+    });
+    black.addEventListener("click", () => { black.hidden = true; });
+    end.addEventListener("input", (event) => {
+      if (event.target.id !== "class-name") return;
+      card.className = event.target.value;
+      card = saveClass(card);
+      const title = end.querySelector(".class-q");
+      if (title) title.textContent = t("classDone", { name: card.className || t("classNoName"), n: route.stops.length });
+      paintSheet();
+    });
+    window.addEventListener("keydown", (event) => {
+      if (!document.body.classList.contains("classroom")) return;
+      const typing = event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA");
+      if (!black.hidden) {
+        if (typing) return;
+        black.hidden = true;
+        event.preventDefault();
+        return;
+      }
+      if (typing) return;
+      const key = event.key;
+      if (key === "b" || key === "B" || key === ".") {
+        black.hidden = false;
+        event.preventDefault();
+        return;
+      }
+      if (key === "f" || key === "F") {
+        fullscreen();
+        event.preventDefault();
+        return;
+      }
+      if (key === "PageDown" || key === "ArrowRight" || key === " ") {
+        go(1);
+        event.preventDefault();
+        return;
+      }
+      if (key === "PageUp" || key === "ArrowLeft") {
+        go(-1);
+        event.preventDefault();
+      }
+    });
+    paintPick();
+  }
+
+  const classMode = classWanted(location.search);
+  if (classMode) document.body.classList.add("classroom");
   const params = new URLSearchParams(location.hash.replace(/^#/, ""));
   const deepLink = Boolean(params.get("item") || params.get("flow") || params.get("island"));
-  if (deepLink && !book.welcome) {
+  if (deepLink && !book.welcome && !classMode) {
     book.welcome = Date.now();
     savePassport(book);
   }
@@ -3490,9 +3744,9 @@ export function mount({ scene, islands, flows, setPaused }) {
   phaseNote.textContent = phases[0].note;
   syncToggles();
   renderList();
-  if (params.get("item") && params.get("island")) selectItem(params.get("island"), params.get("item"));
-  else if (params.get("flow")) selectFlow(params.get("flow"));
-  else if (params.get("island")) selectIsland(params.get("island"));
+  if (!classMode && params.get("item") && params.get("island")) selectItem(params.get("island"), params.get("item"));
+  else if (!classMode && params.get("flow")) selectFlow(params.get("flow"));
+  else if (!classMode && params.get("island")) selectIsland(params.get("island"));
   placePassport();
   placeBadge();
   window.addEventListener("resize", placePassport);
@@ -3502,7 +3756,11 @@ export function mount({ scene, islands, flows, setPaused }) {
   scene.setPipiSeason(pipiHome(seasonDate));
   grantSeason(true);
   paintPins();
-  if (!quiet && !book.welcome && !deepLink) showGuide();
+  if (classMode) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) scene.setFlightCut(true);
+    startClass();
+    paintMission();
+  } else if (!quiet && !book.welcome && !deepLink) showGuide();
   else {
     paintMission();
     window.setTimeout(() => showSeasonMile(false), 1200);
